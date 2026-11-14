@@ -10,6 +10,8 @@ import {
 const CHANNEL_LIFETIME_DAYS = 30
 const PG_UNIQUE_VIOLATION = '23505'
 const KICK_VOTES_REQUIRED = 3
+const MESSAGES_PAGE_SIZE = 30
+const MESSAGES_MAX_PAGE_SIZE = 100
 
 export default class ChannelsController {
   async members({ auth, params, response, serialize }: HttpContext) {
@@ -781,7 +783,7 @@ export default class ChannelsController {
     return serialize({ message: 'Invitation declined' })
   }
 
-  async messages({ auth, params, response, serialize }: HttpContext) {
+  async messages({ auth, params, request, response, serialize }: HttpContext) {
     const user = auth.getUserOrFail()
     const userId = String(user.id)
     const channelId = this.getChannelId(params.id, response)
@@ -803,13 +805,24 @@ export default class ChannelsController {
       })
     }
 
-    const messages = await db
+    const before = this.getMessageCursor(request.input('before'), response)
+    if (before === null) return
+    const requestedLimit = Number.parseInt(String(request.input('limit') ?? ''), 10)
+    const limit = Number.isNaN(requestedLimit)
+      ? MESSAGES_PAGE_SIZE
+      : Math.min(Math.max(requestedLimit, 1), MESSAGES_MAX_PAGE_SIZE)
+
+    const query = db
       .from('messages')
       .join('users', 'users.id', 'messages.author_id')
       .where('messages.channel_id', channelId)
       .whereNull('messages.deleted_at')
-      .orderBy('messages.created_at', 'desc')
-      .limit(100)
+
+    if (before) query.where('messages.id', '<', before)
+
+    const rows = await query
+      .orderBy('messages.id', 'desc')
+      .limit(limit + 1)
       .select(
         'messages.id',
         'messages.content',
@@ -818,15 +831,19 @@ export default class ChannelsController {
         'users.display_name'
       )
 
-    return serialize(
-      messages.reverse().map((message) => ({
+    const hasMore = rows.length > limit
+    const page = rows.slice(0, limit).reverse()
+
+    return serialize({
+      messages: page.map((message) => ({
         id: String(message.id),
         text: message.content,
         time: new Date(message.created_at).toISOString(),
         author: String(message.author_id) === userId ? 'me' : message.display_name,
         authorId: String(message.author_id),
-      }))
-    )
+      })),
+      hasMore,
+    })
   }
 
   async sendMessage({ auth, params, request, response, serialize }: HttpContext) {
@@ -921,6 +938,15 @@ export default class ChannelsController {
   private getChannelId(value: unknown, response: HttpContext['response']) {
     if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value)) {
       response.badRequest({ message: 'Invalid channel ID' })
+      return null
+    }
+    return value
+  }
+
+  private getMessageCursor(value: unknown, response: HttpContext['response']) {
+    if (value === undefined) return undefined
+    if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value)) {
+      response.badRequest({ message: 'Invalid message cursor' })
       return null
     }
     return value
