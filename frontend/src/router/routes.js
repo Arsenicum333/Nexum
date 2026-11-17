@@ -10,10 +10,15 @@ const routes = [
           const lastRoute = localStorage.getItem('nexum:last-route')
           const isValidRoute =
             lastRoute === '/account/edit' ||
+            lastRoute === '/welcome' ||
             /^\/workspace\/\d+\/chat\/[a-z0-9-]+$/.test(lastRoute || '') ||
             /^\/chat\/[a-z0-9-]+$/.test(lastRoute || '')
           return isValidRoute ? lastRoute : '/chat/general'
         }
+      },
+      {
+        path: 'welcome',
+        component: () => import('@/pages/NoWorkspacePage.vue')
       },
       {
         path: 'workspace/:workspaceId/chat/:channelName',

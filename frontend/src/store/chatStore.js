@@ -49,6 +49,7 @@ export const chatStore = reactive({
   },
 
   workspacePath(channelName) {
+    if (!this.activeWorkspaceId) return '/welcome'
     const targetChannel =
       channelName ||
       this.textChannels.find(channel => channel.id === this.activeChannel)?.name

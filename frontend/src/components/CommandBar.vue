@@ -120,7 +120,7 @@ const commands = [
     name: 'join',
     usage: '/join channelName [private]',
     hasArgs: true,
-    available: () => true
+    available: () => Boolean(chatStore.activeWorkspaceId)
   },
   {
     name: 'list',
@@ -273,6 +273,11 @@ async function runCommand(value) {
       message:
         '/join channelName [private], /invite nickName, /revoke nickName, /kick nickName, /quit'
     })
+    return true
+  }
+
+  if (commandName === 'join' && !chatStore.activeWorkspaceId) {
+    $q.notify({ type: 'info', message: 'Create a workspace first' })
     return true
   }
 

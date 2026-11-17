@@ -890,7 +890,10 @@ export default class ChannelsController {
         ),
       ]
       if (usernames.length) {
-        const mentionedUsers = await trx.from('users').whereIn('username', usernames).select('id')
+        const mentionedUsers = await trx
+          .from('users')
+          .whereRaw('LOWER(username) = ANY(?)', [usernames])
+          .select('id')
 
         if (mentionedUsers.length) {
           await trx
