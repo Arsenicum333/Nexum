@@ -205,6 +205,7 @@ async function selectWorkspace(workspace) {
 }
 
 async function reloadActiveChannel() {
+  chatStore.channelsRevision++
   if (!chatStore.activeChannel) return
   try {
     await chatStore.loadMessages(chatStore.activeChannel)
@@ -218,6 +219,7 @@ async function connectSocket() {
     if (!userStore.id) userStore.update(await authApi.profile())
     socketService.connect({
       onMessage: payload => chatStore.receiveMessage(payload),
+      onChannelsChanged: () => chatStore.channelsRevision++,
       onReconnect: reloadActiveChannel
     })
   } catch (error) {

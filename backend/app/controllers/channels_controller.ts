@@ -328,7 +328,9 @@ export default class ChannelsController {
       })
     }
 
+    const affectedUserIds = await this.getChannelUserIds(channelId)
     await db.from('channels').where('id', channelId).update({ deleted_at: new Date() })
+    this.notifyChannelsChanged(affectedUserIds)
     return serialize({ message: 'Channel deleted' })
   }
 
@@ -429,6 +431,7 @@ export default class ChannelsController {
           .delete()
       })
 
+      this.notifyChannelsChanged([String(invitee.id)])
       return serialize({
         message: `Access restored for @${invitee.username}`,
         username: invitee.username,
@@ -459,6 +462,7 @@ export default class ChannelsController {
       })
       .returning(['id'])
 
+    this.notifyChannelsChanged([String(invitee.id)])
     return response.created(
       await serialize({
         invitationId: String(invitation.id),
@@ -529,6 +533,7 @@ export default class ChannelsController {
         .update({ status: 'REVOKED', responded_at: new Date() })
     })
 
+    this.notifyChannelsChanged([String(target.id)])
     return serialize({ message: `Access revoked for @${target.username}` })
   }
 
@@ -677,6 +682,7 @@ export default class ChannelsController {
     }
 
     if (outcome.banned) {
+      this.notifyChannelsChanged([String(target.id)])
       return serialize({
         message: `@${target.username} was permanently removed from the channel`,
         votes: outcome.voteCount,
@@ -945,6 +951,29 @@ export default class ChannelsController {
       workspaceId: channel.workspace_id ? String(channel.workspace_id) : null,
       invited: false,
     }
+  }
+
+  private notifyChannelsChanged(userIds: string[]) {
+    ws.emitToUsers(userIds, 'channels:changed', {})
+  }
+
+  private async getChannelUserIds(channelId: string) {
+    const members = await db
+      .from('channel_members')
+      .where('channel_id', channelId)
+      .where('membership_status', 'ACTIVE')
+      .select('user_id')
+    const invitees = await db
+      .from('invitations')
+      .where('channel_id', channelId)
+      .where('status', 'PENDING')
+      .select('invitee_id')
+    return [
+      ...new Set([
+        ...members.map((member) => String(member.user_id)),
+        ...invitees.map((invitee) => String(invitee.invitee_id)),
+      ]),
+    ]
   }
 
   private getChannelId(value: unknown, response: HttpContext['response']) {

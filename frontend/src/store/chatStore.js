@@ -24,6 +24,7 @@ export const chatStore = reactive({
   textChannels: [],
   channelMessages: {},
   channelHasMore: {},
+  channelsRevision: 0,
   channelMembers: {},
 
   get sortedChannels() {

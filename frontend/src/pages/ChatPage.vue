@@ -379,9 +379,8 @@ const loadingMore = ref(false)
 const loadingInitial = ref(false)
 const LOAD_MORE_THRESHOLD_PX = 150
 const NEAR_BOTTOM_THRESHOLD_PX = 150
-const CHANNEL_REFRESH_INTERVAL_MS = 15000
-let channelRefreshTimer
 let isRefreshingChannels = false
+let refreshQueued = false
 
 const channelTypeOptions = [
   { label: 'Public channel - anyone can join', value: 'public' },
@@ -537,6 +536,10 @@ watch(
   }
 )
 watch(
+  () => chatStore.channelsRevision,
+  () => void refreshChannels()
+)
+watch(
   isMobile,
   mobile => {
     if (!mobile) showChannels.value = true
@@ -552,7 +555,11 @@ watch(
 )
 
 async function refreshChannels() {
-  if (isRefreshingChannels || document.visibilityState === 'hidden') return
+  if (document.visibilityState === 'hidden') return
+  if (isRefreshingChannels) {
+    refreshQueued = true
+    return
+  }
   isRefreshingChannels = true
   try {
     await chatStore.loadChannels()
@@ -567,6 +574,10 @@ async function refreshChannels() {
     $q.notify({ type: 'negative', message: error.message })
   } finally {
     isRefreshingChannels = false
+    if (refreshQueued) {
+      refreshQueued = false
+      void refreshChannels()
+    }
   }
 }
 
@@ -575,10 +586,6 @@ function refreshChannelsWhenVisible() {
 }
 
 onMounted(async () => {
-  channelRefreshTimer = window.setInterval(
-    refreshChannelsWhenVisible,
-    CHANNEL_REFRESH_INTERVAL_MS
-  )
   window.addEventListener('focus', refreshChannelsWhenVisible)
   document.addEventListener('visibilitychange', refreshChannelsWhenVisible)
 
@@ -601,7 +608,6 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
-  window.clearInterval(channelRefreshTimer)
   window.removeEventListener('focus', refreshChannelsWhenVisible)
   document.removeEventListener('visibilitychange', refreshChannelsWhenVisible)
 })
