@@ -1,5 +1,6 @@
 import { reactive } from 'vue'
 import { channelsApi } from '@/services/channelsApi'
+import { userStore } from '@/store/userStore'
 
 const MESSAGES_PAGE_SIZE = 30
 
@@ -136,10 +137,28 @@ export const chatStore = reactive({
 
     const message = await channelsApi.sendMessage(channelId, content)
     if (!this.channelMessages[channelId]) this.channelMessages[channelId] = []
+    if (this.channelMessages[channelId].some(item => item.id === message.id))
+      return
     this.channelMessages[channelId].push({
       ...formatMessage(message),
       author: 'me'
     })
+  },
+
+  receiveMessage({ channelId, message }) {
+    const isMine = String(message.authorId) === String(userStore.id)
+    const messages = this.channelMessages[channelId]
+
+    if (
+      messages &&
+      this.channelHasMore[channelId] !== undefined &&
+      !messages.some(item => item.id === message.id)
+    ) {
+      messages.push({
+        ...formatMessage(message),
+        author: isMine ? 'me' : message.author
+      })
+    }
   },
 
   async loadMessages(channelId) {

@@ -1,7 +1,7 @@
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3333/api/v1'
+export const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3333/api/v1'
 const TOKEN_KEY = 'nexum:access-token'
 
-function getToken() {
+export function getToken() {
   return typeof window === 'undefined' ? null : localStorage.getItem(TOKEN_KEY)
 }
 

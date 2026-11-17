@@ -378,6 +378,7 @@ const scrollArea = ref(null)
 const loadingMore = ref(false)
 const loadingInitial = ref(false)
 const LOAD_MORE_THRESHOLD_PX = 150
+const NEAR_BOTTOM_THRESHOLD_PX = 150
 const CHANNEL_REFRESH_INTERVAL_MS = 15000
 let channelRefreshTimer
 let isRefreshingChannels = false
@@ -527,7 +528,12 @@ watch(
 watch(
   () => lastMessage.value?.id,
   () => {
-    if (lastMessage.value?.author === 'me') scrollToBottom()
+    const element = getScrollElement()
+    const nearBottom =
+      element &&
+      element.scrollHeight - element.scrollTop - element.clientHeight <
+        NEAR_BOTTOM_THRESHOLD_PX
+    if (lastMessage.value?.author === 'me' || nearBottom) scrollToBottom()
   }
 )
 watch(

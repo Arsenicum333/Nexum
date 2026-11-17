@@ -1,5 +1,6 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import db from '@adonisjs/lucid/services/db'
+import ws from '#services/ws'
 import {
   createChannelValidator,
   createMessageValidator,
@@ -903,15 +904,26 @@ export default class ChannelsController {
       return [createdMessage]
     })
 
-    return response.created(
-      await serialize({
-        id: String(message.id),
-        text: message.content,
-        time: new Date(message.created_at).toISOString(),
-        author: user.displayName,
-        authorId: userId,
-      })
+    const serializedMessage = {
+      id: String(message.id),
+      text: message.content,
+      time: new Date(message.created_at).toISOString(),
+      author: user.displayName,
+      authorId: userId,
+    }
+
+    const members = await db
+      .from('channel_members')
+      .where('channel_id', channelId)
+      .where('membership_status', 'ACTIVE')
+      .select('user_id')
+    ws.emitToUsers(
+      members.map((member) => String(member.user_id)),
+      'message:new',
+      { channelId, message: serializedMessage }
     )
+
+    return response.created(await serialize(serializedMessage))
   }
 
   private serializeChannel(

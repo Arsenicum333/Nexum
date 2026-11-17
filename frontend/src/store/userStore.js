@@ -1,6 +1,7 @@
 import { reactive } from 'vue'
 
 export const userStore = reactive({
+  id: '',
   firstName: '',
   lastName: '',
   email: '',
@@ -28,6 +29,7 @@ export const userStore = reactive({
   },
 
   clear() {
+    this.id = ''
     this.firstName = ''
     this.lastName = ''
     this.email = ''

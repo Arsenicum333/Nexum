@@ -137,11 +137,14 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useQuasar } from 'quasar'
 import { useRoute, useRouter } from 'vue-router'
 import CommandBar from '@/components/CommandBar.vue'
 import { chatStore } from '@/store/chatStore'
+import { userStore } from '@/store/userStore'
+import { authApi } from '@/services/authApi'
+import { socketService } from '@/services/socket'
 
 const router = useRouter()
 const $q = useQuasar()
@@ -201,10 +204,36 @@ async function selectWorkspace(workspace) {
   }
 }
 
+async function reloadActiveChannel() {
+  if (!chatStore.activeChannel) return
+  try {
+    await chatStore.loadMessages(chatStore.activeChannel)
+  } catch (error) {
+    $q.notify({ type: 'negative', message: error.message })
+  }
+}
+
+async function connectSocket() {
+  try {
+    if (!userStore.id) userStore.update(await authApi.profile())
+    socketService.connect({
+      onMessage: payload => chatStore.receiveMessage(payload),
+      onReconnect: reloadActiveChannel
+    })
+  } catch (error) {
+    $q.notify({ type: 'negative', message: error.message })
+  }
+}
+
 onMounted(() => {
   chatStore.loadWorkspaces().catch(error => {
     $q.notify({ type: 'negative', message: error.message })
   })
+  connectSocket()
+})
+
+onUnmounted(() => {
+  socketService.disconnect()
 })
 
 function goBack() {
