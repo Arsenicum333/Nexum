@@ -220,6 +220,12 @@ async function connectSocket() {
     socketService.connect({
       onMessage: payload => chatStore.receiveMessage(payload),
       onChannelsChanged: () => chatStore.channelsRevision++,
+      onStatusChanged: ({ userId, status }) => {
+        chatStore.updateMemberStatus(userId, status)
+        if (String(userId) === String(userStore.id)) {
+          userStore.status = status.toLowerCase()
+        }
+      },
       onReconnect: reloadActiveChannel
     })
   } catch (error) {

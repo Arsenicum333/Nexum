@@ -19,6 +19,7 @@ export const userStore = reactive({
 
   update(data) {
     Object.assign(this, data)
+    if (data.status) this.status = data.status.toLowerCase()
   },
 
   setAuthenticated(value) {

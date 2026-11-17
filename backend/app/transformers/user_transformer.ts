@@ -10,6 +10,7 @@ export default class UserTransformer extends BaseTransformer<User> {
       'displayName',
       'username',
       'email',
+      'status',
       'createdAt',
       'updatedAt',
     ])

@@ -59,6 +59,13 @@ export const authApi = {
     return request('/account/profile')
   },
 
+  async updateStatus(status) {
+    return request('/account/status', {
+      method: 'PATCH',
+      body: JSON.stringify({ status: status.toUpperCase() })
+    })
+  },
+
   async logout() {
     try {
       if (getToken()) await request('/account/logout', { method: 'POST' })

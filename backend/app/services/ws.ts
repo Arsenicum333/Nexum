@@ -2,12 +2,18 @@ import type { Server as HttpServer } from 'node:http'
 import { Server } from 'socket.io'
 import app from '@adonisjs/core/services/app'
 import { Secret } from '@adonisjs/core/helpers'
+import logger from '@adonisjs/core/services/logger'
 import User from '#models/user'
+
+interface PresenceHandlers {
+  connected(userId: string): Promise<void>
+  disconnected(userId: string): Promise<void>
+}
 
 class Ws {
   io?: Server
 
-  boot(httpServer: HttpServer) {
+  boot(httpServer: HttpServer, presence: PresenceHandlers) {
     if (this.io) return
 
     this.io = new Server(httpServer, {
@@ -28,8 +34,25 @@ class Ws {
       }
     })
 
-    this.io.on('connection', (socket) => {
-      socket.join(this.room(socket.data.userId))
+    this.io.on('connection', async (socket) => {
+      const userId: string = socket.data.userId
+      const room = this.room(userId)
+      socket.join(room)
+
+      try {
+        await presence.connected(userId)
+      } catch (error) {
+        logger.error({ err: error }, 'Failed to update presence on connect')
+      }
+
+      socket.on('disconnect', async () => {
+        try {
+          const remaining = await this.io?.in(room).fetchSockets()
+          if (!remaining?.length) await presence.disconnected(userId)
+        } catch (error) {
+          logger.error({ err: error }, 'Failed to update presence on disconnect')
+        }
+      })
     })
   }
 

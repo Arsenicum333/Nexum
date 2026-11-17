@@ -1,4 +1,4 @@
-import { reactive } from 'vue'
+import { reactive, toRaw } from 'vue'
 import { channelsApi } from '@/services/channelsApi'
 import { userStore } from '@/store/userStore'
 
@@ -25,6 +25,7 @@ export const chatStore = reactive({
   channelMessages: {},
   channelHasMore: {},
   channelsRevision: 0,
+  channelLoading: {},
   channelMembers: {},
 
   get sortedChannels() {
@@ -148,26 +149,54 @@ export const chatStore = reactive({
 
   receiveMessage({ channelId, message }) {
     const isMine = String(message.authorId) === String(userStore.id)
-    const messages = this.channelMessages[channelId]
+    const received = {
+      ...formatMessage(message),
+      author: isMine ? 'me' : message.author
+    }
 
+    const buffer = this.channelLoading[channelId]
+    if (buffer) {
+      if (!buffer.some(item => item.id === message.id)) buffer.push(received)
+      return
+    }
+
+    const messages = this.channelMessages[channelId]
     if (
       messages &&
       this.channelHasMore[channelId] !== undefined &&
       !messages.some(item => item.id === message.id)
     ) {
-      messages.push({
-        ...formatMessage(message),
-        author: isMine ? 'me' : message.author
-      })
+      messages.push(received)
     }
   },
 
-  async loadMessages(channelId) {
-    const { messages, hasMore } = await channelsApi.messages(channelId, {
-      limit: MESSAGES_PAGE_SIZE
+  updateMemberStatus(userId, status) {
+    Object.values(this.channelMembers).forEach(members => {
+      members.forEach(member => {
+        if (member.id === String(userId)) member.status = status.toLowerCase()
+      })
     })
-    this.channelMessages[channelId] = messages.map(formatMessage)
-    this.channelHasMore[channelId] = hasMore
+  },
+
+  async loadMessages(channelId) {
+    const buffer = []
+    this.channelLoading[channelId] = buffer
+    try {
+      const { messages, hasMore } = await channelsApi.messages(channelId, {
+        limit: MESSAGES_PAGE_SIZE
+      })
+      const loaded = messages.map(formatMessage)
+      const loadedIds = new Set(loaded.map(message => message.id))
+      this.channelMessages[channelId] = [
+        ...loaded,
+        ...buffer.filter(message => !loadedIds.has(message.id))
+      ]
+      this.channelHasMore[channelId] = hasMore
+    } finally {
+      if (toRaw(this.channelLoading[channelId]) === buffer) {
+        delete this.channelLoading[channelId]
+      }
+    }
   },
 
   async loadOlderMessages(channelId, { onBeforePrepend } = {}) {
