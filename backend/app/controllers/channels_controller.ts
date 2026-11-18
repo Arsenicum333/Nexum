@@ -59,7 +59,7 @@ export default class ChannelsController {
     const userId = String(user.id)
     const workspaceId = this.getWorkspaceId(request.input('workspaceId'), response)
     if (!workspaceId) return
-    await this.requireWorkspaceMember(workspaceId, userId, response)
+    if (!(await this.requireWorkspaceMember(workspaceId, userId, response))) return
     await this.removeExpiredChannels()
 
     const memberships = await db
@@ -115,7 +115,7 @@ export default class ChannelsController {
     const user = auth.getUserOrFail()
     const userId = String(user.id)
     const { name, type, workspaceId } = await request.validateUsing(createChannelValidator)
-    await this.requireWorkspaceMember(String(workspaceId), userId, response)
+    if (!(await this.requireWorkspaceMember(String(workspaceId), userId, response))) return
     await this.removeExpiredChannels()
 
     const existing = await db.from('channels').where('name', name).whereNull('deleted_at').first()
@@ -165,7 +165,7 @@ export default class ChannelsController {
     const user = auth.getUserOrFail()
     const userId = String(user.id)
     const { name, type, workspaceId } = await request.validateUsing(joinChannelValidator)
-    await this.requireWorkspaceMember(String(workspaceId), userId, response)
+    if (!(await this.requireWorkspaceMember(String(workspaceId), userId, response))) return
 
     await this.removeExpiredChannels()
     let channel = await db
@@ -372,6 +372,19 @@ export default class ChannelsController {
       return response.unprocessableEntity({
         message: 'You cannot invite yourself',
       })
+    }
+
+    if (channel.workspace_id) {
+      const inWorkspace = await db
+        .from('workspace_members')
+        .where('workspace_id', String(channel.workspace_id))
+        .where('user_id', String(invitee.id))
+        .first()
+      if (!inWorkspace) {
+        return response.unprocessableEntity({
+          message: 'This user is not a member of the workspace',
+        })
+      }
     }
 
     const existingMembership = await db
