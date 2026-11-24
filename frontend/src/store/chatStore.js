@@ -27,6 +27,7 @@ export const chatStore = reactive({
   channelsRevision: 0,
   channelLoading: {},
   channelMembers: {},
+  unreadCounts: {},
 
   get sortedChannels() {
     return [...this.textChannels].sort(
@@ -60,6 +61,7 @@ export const chatStore = reactive({
 
   setActiveChannel(channelId) {
     this.activeChannel = channelId
+    if (channelId) delete this.unreadCounts[channelId]
     if (this.activeWorkspaceId && channelId) {
       this.workspaceActiveChannels[this.activeWorkspaceId] = channelId
     }
@@ -153,6 +155,10 @@ export const chatStore = reactive({
     const received = {
       ...formatMessage(message),
       author: isMine ? 'me' : message.author
+    }
+
+    if (!isMine && channelId !== this.activeChannel) {
+      this.unreadCounts[channelId] = (this.unreadCounts[channelId] || 0) + 1
     }
 
     const buffer = this.channelLoading[channelId]

@@ -88,8 +88,12 @@
                 />
               </div>
             </q-item-section>
-            <q-item-section side v-else-if="channel.unread">
-              <q-badge rounded color="primary" :label="channel.unread" />
+            <q-item-section side v-else-if="chatStore.unreadCounts[channel.id]">
+              <q-badge
+                rounded
+                color="primary"
+                :label="chatStore.unreadCounts[channel.id]"
+              />
             </q-item-section>
           </q-item>
         </q-list>

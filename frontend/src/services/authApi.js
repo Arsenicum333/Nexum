@@ -66,6 +66,17 @@ export const authApi = {
     })
   },
 
+  async notificationSettings() {
+    return request('/account/notifications')
+  },
+
+  async updateNotificationSettings(mode) {
+    return request('/account/notifications', {
+      method: 'PATCH',
+      body: JSON.stringify({ mode })
+    })
+  },
+
   async logout() {
     try {
       if (getToken()) await request('/account/logout', { method: 'POST' })

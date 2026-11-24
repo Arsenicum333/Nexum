@@ -890,7 +890,7 @@ export default class ChannelsController {
     }
 
     const now = new Date()
-    const [message] = await db.transaction(async (trx) => {
+    const { message, mentionedUserIds } = await db.transaction(async (trx) => {
       const [createdMessage] = await trx
         .insertQuery()
         .table('messages')
@@ -902,8 +902,9 @@ export default class ChannelsController {
           [...content.matchAll(/@([a-zA-Z0-9_]+)/g)].map(([, username]) => username.toLowerCase())
         ),
       ]
+      let mentionedUsers: { id: string | number }[] = []
       if (usernames.length) {
-        const mentionedUsers = await trx
+        mentionedUsers = await trx
           .from('users')
           .whereRaw('LOWER(username) = ANY(?)', [usernames])
           .select('id')
@@ -923,7 +924,10 @@ export default class ChannelsController {
 
       await trx.from('channels').where('id', channelId).update({ last_activity_at: now })
 
-      return [createdMessage]
+      return {
+        message: createdMessage,
+        mentionedUserIds: mentionedUsers.map((mentionedUser) => String(mentionedUser.id)),
+      }
     })
 
     const serializedMessage = {
@@ -942,7 +946,13 @@ export default class ChannelsController {
     ws.emitToUsers(
       members.map((member) => String(member.user_id)),
       'message:new',
-      { channelId, message: serializedMessage }
+      {
+        channelId,
+        channelName: channel.name,
+        workspaceId: channel.workspace_id ? String(channel.workspace_id) : null,
+        mentionedUserIds,
+        message: serializedMessage,
+      }
     )
 
     return response.created(await serialize(serializedMessage))
