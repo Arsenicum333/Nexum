@@ -15,7 +15,7 @@ export default class ProfileController {
     const user = auth.getUserOrFail()
     const { status } = await request.validateUsing(statusValidator)
 
-    await presence.setStatus(String(user.id), status)
+    await presence.setStatus(String(user.id), status, true)
     return serialize({ status })
   }
 

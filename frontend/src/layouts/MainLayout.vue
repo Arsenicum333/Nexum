@@ -275,6 +275,13 @@ async function connectSocket() {
 }
 
 watch(
+  () => userStore.status,
+  (status, previous) => {
+    if (previous === 'offline' && status !== 'offline') reloadActiveChannel()
+  }
+)
+
+watch(
   () => [chatStore.activeChannel, $q.appVisible],
   ([channelId, appVisible]) => {
     if (channelId && appVisible) notificationStore.markChannelRead(channelId)

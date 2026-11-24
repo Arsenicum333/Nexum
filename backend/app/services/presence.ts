@@ -4,7 +4,14 @@ import ws from '#services/ws'
 export type UserStatus = 'ONLINE' | 'OFFLINE' | 'DND'
 
 class Presence {
-  async setStatus(userId: string, status: UserStatus) {
+  private manualOffline = new Set<string>()
+
+  async setStatus(userId: string, status: UserStatus, manual = false) {
+    if (manual) {
+      if (status === 'OFFLINE') this.manualOffline.add(userId)
+      else this.manualOffline.delete(userId)
+    }
+
     const updated = await db
       .from('users')
       .where('id', userId)
@@ -20,7 +27,19 @@ class Presence {
 
   async connected(userId: string) {
     const user = await db.from('users').where('id', userId).first()
-    if (user?.status === 'OFFLINE') await this.setStatus(userId, 'ONLINE')
+    if (user?.status === 'OFFLINE' && !this.manualOffline.has(userId)) {
+      await this.setStatus(userId, 'ONLINE')
+    }
+  }
+
+  async filterReachable(userIds: string[]) {
+    if (!userIds.length) return []
+    const rows = await db
+      .from('users')
+      .whereIn('id', userIds)
+      .whereNot('status', 'OFFLINE')
+      .select('id')
+    return rows.map((row) => String(row.id))
   }
 
   async disconnected(userId: string) {

@@ -1,5 +1,6 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import db from '@adonisjs/lucid/services/db'
+import presence from '#services/presence'
 import ws from '#services/ws'
 import {
   createChannelValidator,
@@ -943,8 +944,11 @@ export default class ChannelsController {
       .where('channel_id', channelId)
       .where('membership_status', 'ACTIVE')
       .select('user_id')
+    const recipients = await presence.filterReachable(
+      members.map((member) => String(member.user_id))
+    )
     ws.emitToUsers(
-      members.map((member) => String(member.user_id)),
+      recipients,
       'message:new',
       {
         channelId,
