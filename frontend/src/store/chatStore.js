@@ -3,6 +3,9 @@ import { channelsApi } from '@/services/channelsApi'
 import { userStore } from '@/store/userStore'
 
 const MESSAGES_PAGE_SIZE = 30
+const TYPING_EXPIRY_MS = 15000
+
+const typingTimers = new Map()
 
 function formatMessage(message) {
   return {
@@ -28,6 +31,7 @@ export const chatStore = reactive({
   channelLoading: {},
   channelMembers: {},
   unreadCounts: {},
+  typing: {},
 
   get sortedChannels() {
     return [...this.textChannels].sort(
@@ -150,7 +154,51 @@ export const chatStore = reactive({
     })
   },
 
+  receiveTyping({ channelId, userId, username, displayName, text }) {
+    const key = `${channelId}:${userId}`
+    clearTimeout(typingTimers.get(key))
+    typingTimers.delete(key)
+
+    if (!text) {
+      this.clearTyping(channelId, userId)
+      return
+    }
+
+    if (!this.typing[channelId]) this.typing[channelId] = {}
+    this.typing[channelId][userId] = {
+      userId: String(userId),
+      username,
+      name: displayName || username,
+      text
+    }
+    typingTimers.set(
+      key,
+      setTimeout(() => this.clearTyping(channelId, userId), TYPING_EXPIRY_MS)
+    )
+  },
+
+  clearTyping(channelId, userId) {
+    const key = `${channelId}:${userId}`
+    clearTimeout(typingTimers.get(key))
+    typingTimers.delete(key)
+    const channelTyping = this.typing[channelId]
+    if (!channelTyping) return
+    delete channelTyping[userId]
+    if (!Object.keys(channelTyping).length) delete this.typing[channelId]
+  },
+
+  resetTyping() {
+    typingTimers.forEach(timer => clearTimeout(timer))
+    typingTimers.clear()
+    this.typing = {}
+  },
+
+  typingUsers(channelId = this.activeChannel) {
+    return Object.values(this.typing[channelId] || {})
+  },
+
   receiveMessage({ channelId, message }) {
+    this.clearTyping(channelId, message.authorId)
     const isMine = String(message.authorId) === String(userStore.id)
     const received = {
       ...formatMessage(message),
