@@ -137,11 +137,16 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useQuasar } from 'quasar'
 import { useRoute, useRouter } from 'vue-router'
 import CommandBar from '@/components/CommandBar.vue'
 import { chatStore } from '@/store/chatStore'
+import { userStore } from '@/store/userStore'
+import { notificationStore } from '@/store/notificationStore'
+import { authApi } from '@/services/authApi'
+import { notifier } from '@/services/notifier'
+import { socketService } from '@/services/socket'
 
 const router = useRouter()
 const $q = useQuasar()
@@ -201,10 +206,104 @@ async function selectWorkspace(workspace) {
   }
 }
 
+async function reloadActiveChannel() {
+  chatStore.channelsRevision++
+  if (!chatStore.activeChannel) return
+  try {
+    await chatStore.loadMessages(chatStore.activeChannel)
+  } catch (error) {
+    $q.notify({ type: 'negative', message: error.message })
+  }
+}
+
+function notifyAboutMessage(payload) {
+  const notification = notificationStore.fromMessage(payload)
+  if (!notification) return
+
+  const appVisible = $q.appVisible
+  if (appVisible && notification.channelId === chatStore.activeChannel) return
+
+  notificationStore.add(notification)
+  if (appVisible || userStore.status === 'dnd') return
+
+  notifier.show({
+    title: notification.title,
+    body: notification.text,
+    tag: `channel-${notification.channelId}`,
+    onClick: () => {
+      notificationStore.markChannelRead(notification.channelId)
+      router.push(notification.to)
+    }
+  })
+}
+
+async function loadNotificationSettings() {
+  try {
+    const { mode } = await authApi.notificationSettings()
+    userStore.notificationMode = mode
+  } catch (error) {
+    $q.notify({ type: 'negative', message: error.message })
+  }
+}
+
+function requestNotificationPermission() {
+  window.removeEventListener('pointerdown', requestNotificationPermission)
+  window.removeEventListener('keydown', requestNotificationPermission)
+  notifier.requestPermission().catch(() => {})
+}
+
+async function connectSocket() {
+  try {
+    if (!userStore.id) userStore.update(await authApi.profile())
+    socketService.connect({
+      onMessage: payload => {
+        chatStore.receiveMessage(payload)
+        notifyAboutMessage(payload)
+      },
+      onChannelsChanged: () => chatStore.channelsRevision++,
+      onStatusChanged: ({ userId, status }) => {
+        chatStore.updateMemberStatus(userId, status)
+        if (String(userId) === String(userStore.id)) {
+          userStore.status = status.toLowerCase()
+        }
+      },
+      onReconnect: reloadActiveChannel
+    })
+  } catch (error) {
+    $q.notify({ type: 'negative', message: error.message })
+  }
+}
+
+watch(
+  () => userStore.status,
+  (status, previous) => {
+    if (previous === 'offline' && status !== 'offline') reloadActiveChannel()
+  }
+)
+
+watch(
+  () => [chatStore.activeChannel, $q.appVisible],
+  ([channelId, appVisible]) => {
+    if (channelId && appVisible) notificationStore.markChannelRead(channelId)
+  },
+  { immediate: true }
+)
+
 onMounted(() => {
   chatStore.loadWorkspaces().catch(error => {
     $q.notify({ type: 'negative', message: error.message })
   })
+  connectSocket()
+  loadNotificationSettings()
+  window.addEventListener('pointerdown', requestNotificationPermission)
+  window.addEventListener('keydown', requestNotificationPermission)
+})
+
+onUnmounted(() => {
+  socketService.disconnect()
+  notificationStore.clear()
+  window.removeEventListener('pointerdown', requestNotificationPermission)
+  window.removeEventListener('keydown', requestNotificationPermission)
 })
 
 function goBack() {

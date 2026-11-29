@@ -58,7 +58,14 @@ export default defineRouter((/* { store, ssrContext } */) => {
     }
 
     await chatStore.loadWorkspaces()
-    if (isAuthRoute) return { path: chatStore.workspacePath() }
+    if (!chatStore.workspaces.length) {
+      const isEmptyStateRoute =
+        to.path === '/welcome' || to.path === '/account/edit'
+      return isEmptyStateRoute ? true : { path: '/welcome' }
+    }
+    if (isAuthRoute || to.path === '/welcome') {
+      return { path: chatStore.workspacePath() }
+    }
     const workspaceId = to.params.workspaceId
     if (workspaceId && String(workspaceId) !== chatStore.activeWorkspaceId) {
       await chatStore.selectWorkspace(String(workspaceId))

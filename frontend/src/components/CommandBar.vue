@@ -33,6 +33,28 @@
         </q-item>
       </q-list>
     </q-card>
+    <q-card v-if="commandOptions.length" bordered class="mention-menu absolute">
+      <q-list dense padding>
+        <div
+          class="q-px-md q-pb-xs text-uppercase text-weight-bolder text-caption text-grey-7"
+        >
+          Commands
+        </div>
+        <q-item
+          v-for="item in commandOptions"
+          :key="item.name"
+          clickable
+          v-ripple
+          class="rounded-borders q-mx-xs"
+          @click="insertCommand(item)"
+        >
+          <q-item-section>{{ item.usage }}</q-item-section>
+          <q-item-section side v-if="item.ownerOnly">
+            <q-badge color="primary" label="owner" />
+          </q-item-section>
+        </q-item>
+      </q-list>
+    </q-card>
     <q-input
       ref="commandInput"
       v-model="command"
@@ -92,7 +114,72 @@ const inputPlaceholder = computed(() =>
     : 'Write a message or type /help'
 )
 
+const commands = [
+  { name: 'help', usage: '/help', hasArgs: false, available: () => true },
+  {
+    name: 'join',
+    usage: '/join channelName [private]',
+    hasArgs: true,
+    available: () => Boolean(chatStore.activeWorkspaceId)
+  },
+  {
+    name: 'list',
+    usage: '/list',
+    hasArgs: false,
+    available: channel => Boolean(channel)
+  },
+  {
+    name: 'invite',
+    usage: '/invite nickName',
+    hasArgs: true,
+    available: channel =>
+      Boolean(channel) && (channel.isOwner || !channel.private)
+  },
+  {
+    name: 'revoke',
+    usage: '/revoke nickName',
+    hasArgs: true,
+    ownerOnly: true,
+    available: channel => Boolean(channel?.isOwner && channel.private)
+  },
+  {
+    name: 'kick',
+    usage: '/kick nickName',
+    hasArgs: true,
+    available: channel =>
+      Boolean(channel) && (channel.isOwner || !channel.private)
+  },
+  {
+    name: 'quit',
+    usage: '/quit',
+    hasArgs: false,
+    ownerOnly: true,
+    available: channel => Boolean(channel?.isOwner)
+  },
+  {
+    name: 'cancel',
+    usage: '/cancel',
+    hasArgs: false,
+    available: channel => Boolean(channel)
+  }
+]
+
 const members = computed(() => chatStore.getMembers(userStore))
+const availableCommands = computed(() => {
+  const channel = route.path.includes('/chat/') ? currentChannel.value : null
+  return commands.filter(item => item.available(channel))
+})
+const commandQuery = computed(() => {
+  const match = command.value.match(/^\/(\w*)$/)
+  return match ? match[1].toLowerCase() : null
+})
+const commandOptions = computed(() =>
+  commandQuery.value === null
+    ? []
+    : availableCommands.value.filter(item =>
+        item.name.startsWith(commandQuery.value)
+      )
+)
 const mentionQuery = computed(() => {
   const match = command.value.match(/(?:^|\s)@(\w*)$/)
   return match ? match[1].toLowerCase() : null
@@ -111,9 +198,19 @@ function insertMention(member) {
   commandInput.value?.focus()
 }
 
+function insertCommand(item) {
+  command.value = `/${item.name}${item.hasArgs ? ' ' : ''}`
+  commandInput.value?.focus()
+}
+
 function onEnter() {
   if (mentionOptions.value.length) {
     insertMention(mentionOptions.value[0])
+    return
+  }
+  const [firstCommand] = commandOptions.value
+  if (firstCommand && commandQuery.value !== firstCommand.name) {
+    insertCommand(firstCommand)
     return
   }
   submitCommand()
@@ -176,6 +273,11 @@ async function runCommand(value) {
       message:
         '/join channelName [private], /invite nickName, /revoke nickName, /kick nickName, /quit'
     })
+    return true
+  }
+
+  if (commandName === 'join' && !chatStore.activeWorkspaceId) {
+    $q.notify({ type: 'info', message: 'Create a workspace first' })
     return true
   }
 

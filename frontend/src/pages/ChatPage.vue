@@ -88,8 +88,12 @@
                 />
               </div>
             </q-item-section>
-            <q-item-section side v-else-if="channel.unread">
-              <q-badge rounded color="primary" :label="channel.unread" />
+            <q-item-section side v-else-if="chatStore.unreadCounts[channel.id]">
+              <q-badge
+                rounded
+                color="primary"
+                :label="chatStore.unreadCounts[channel.id]"
+              />
             </q-item-section>
           </q-item>
         </q-list>
@@ -196,55 +200,60 @@
           class="row justify-center items-center text-caption text-grey-6"
           style="min-height: 2rem"
         >
-          <q-spinner-dots v-if="loadingMore" size="1.5rem" color="primary" />
-          <span v-else-if="!hasMore"
+          <q-spinner-dots
+            v-if="loadingMore || (loadingInitial && !currentMessages.length)"
+            size="1.5rem"
+            color="primary"
+          />
+          <span v-else-if="messagesLoaded && !hasMore"
             >Beginning of #{{ currentChannelName }}</span
           >
         </div>
 
-        <div
-          v-if="currentChannel"
-          v-for="msg in currentMessages"
-          :key="msg.id"
-          class="q-mb-md q-pa-xs rounded-borders"
-          :class="{ 'bg-orange-1': isMentioned(msg) }"
-          :style="{
-            borderLeft: isMentioned(msg)
-              ? '3px solid #ff9800'
-              : '3px solid transparent'
-          }"
-        >
-          <div class="row items-center q-mb-xs">
-            <q-avatar
-              size="1.75rem"
-              color="amber-8"
-              text-color="white"
-              class="q-mr-sm"
-            >
-              {{ authorName(msg)[0] }}
-            </q-avatar>
-            <span class="text-weight-bold q-mr-sm">{{ authorName(msg) }}</span>
-            <span class="text-caption text-grey-6">{{ msg.time }}</span>
-          </div>
-          <div class="q-pl-xl text-body2 text-grey-9">
-            <template
-              v-for="(part, index) in messageParts(msg.text)"
-              :key="index"
-            >
-              <span
-                v-if="part.mention"
-                class="q-px-xs rounded-borders text-weight-bold"
-                :class="
-                  part.me
-                    ? 'bg-orange-3 text-orange-10'
-                    : 'bg-blue-1 text-primary'
-                "
-                >{{ part.text }}</span
+        <template v-if="currentChannel">
+          <div
+            v-for="msg in currentMessages"
+            :key="msg.id"
+            class="q-mb-md q-pa-xs rounded-borders"
+            :class="{ 'bg-orange-1': isMentioned(msg) }"
+            :style="{
+              borderLeft: isMentioned(msg)
+                ? '3px solid #ff9800'
+                : '3px solid transparent'
+            }"
+          >
+            <div class="row items-center q-mb-xs">
+              <q-avatar
+                size="1.75rem"
+                color="amber-8"
+                text-color="white"
+                class="q-mr-sm"
               >
-              <span v-else>{{ part.text }}</span>
-            </template>
+                {{ authorName(msg)[0] }}
+              </q-avatar>
+              <span class="text-weight-bold q-mr-sm">{{ authorName(msg) }}</span>
+              <span class="text-caption text-grey-6">{{ msg.time }}</span>
+            </div>
+            <div class="q-pl-xl text-body2 text-grey-9">
+              <template
+                v-for="(part, index) in messageParts(msg.text)"
+                :key="index"
+              >
+                <span
+                  v-if="part.mention"
+                  class="q-px-xs rounded-borders text-weight-bold"
+                  :class="
+                    part.me
+                      ? 'bg-orange-3 text-orange-10'
+                      : 'bg-blue-1 text-primary'
+                  "
+                  >{{ part.text }}</span
+                >
+                <span v-else>{{ part.text }}</span>
+              </template>
+            </div>
           </div>
-        </div>
+        </template>
       </q-scroll-area>
 
       <div v-if="typingUser" class="q-px-md q-py-xs text-caption text-grey-7">
@@ -371,11 +380,11 @@ const inviteUsername = ref('')
 const inviteSubmitting = ref(false)
 const scrollArea = ref(null)
 const loadingMore = ref(false)
-const pageSize = 20
-const startIndexes = ref({})
-const CHANNEL_REFRESH_INTERVAL_MS = 15000
-let channelRefreshTimer
+const loadingInitial = ref(false)
+const LOAD_MORE_THRESHOLD_PX = 150
+const NEAR_BOTTOM_THRESHOLD_PX = 150
 let isRefreshingChannels = false
+let refreshQueued = false
 
 const channelTypeOptions = [
   { label: 'Public channel - anyone can join', value: 'public' },
@@ -402,21 +411,14 @@ const lastMessage = computed(() => {
   return messages[messages.length - 1]
 })
 
-function ensureStartIndex(channelId) {
-  if (startIndexes.value[channelId] !== undefined) return
-  const total = (chatStore.channelMessages[channelId] || []).length
-  startIndexes.value[channelId] = Math.max(0, total - pageSize)
-}
-
-const currentMessages = computed(() => {
-  const channelId = chatStore.activeChannel
-  ensureStartIndex(channelId)
-  const all = chatStore.channelMessages[channelId] || []
-  return all.slice(startIndexes.value[channelId] || 0)
-})
-
+const currentMessages = computed(
+  () => chatStore.channelMessages[chatStore.activeChannel] || []
+)
+const messagesLoaded = computed(
+  () => chatStore.channelHasMore[chatStore.activeChannel] !== undefined
+)
 const hasMore = computed(
-  () => (startIndexes.value[chatStore.activeChannel] || 0) > 0
+  () => chatStore.channelHasMore[chatStore.activeChannel] === true
 )
 
 function syncChannelFromRoute(channelName) {
@@ -442,37 +444,56 @@ function getScrollElement() {
   return scrollArea.value?.getScrollTarget()
 }
 
-function scrollToBottom() {
-  nextTick(() => {
-    const element = getScrollElement()
-    if (element) element.scrollTop = element.scrollHeight
-  })
+async function scrollToBottom() {
+  await nextTick()
+  const element = getScrollElement()
+  if (element) element.scrollTop = element.scrollHeight
 }
 
-function loadMore() {
-  if (loadingMore.value || !hasMore.value) return
+async function loadMore() {
   const channelId = chatStore.activeChannel
+  if (
+    !channelId ||
+    loadingMore.value ||
+    loadingInitial.value ||
+    !hasMore.value
+  )
+    return
+
   loadingMore.value = true
   const element = getScrollElement()
-  const heightBefore = element?.scrollHeight || 0
-  const positionBefore = element?.scrollTop || 0
-
-  setTimeout(() => {
-    startIndexes.value[channelId] = Math.max(
-      0,
-      startIndexes.value[channelId] - pageSize
-    )
-    loadingMore.value = false
-    nextTick(() => {
-      if (element && channelId === chatStore.activeChannel) {
-        element.scrollTop = positionBefore + element.scrollHeight - heightBefore
+  let distanceFromBottom = null
+  try {
+    const added = await chatStore.loadOlderMessages(channelId, {
+      onBeforePrepend: () => {
+        if (element)
+          distanceFromBottom = element.scrollHeight - element.scrollTop
       }
     })
-  }, 300)
+    if (channelId !== chatStore.activeChannel) return
+    await nextTick()
+    if (element && added && distanceFromBottom !== null) {
+      element.scrollTop = element.scrollHeight - distanceFromBottom
+    }
+  } catch (error) {
+    $q.notify({ type: 'negative', message: error.message })
+    return
+  } finally {
+    loadingMore.value = false
+  }
+  fillViewport()
+}
+
+async function fillViewport() {
+  await nextTick()
+  const element = getScrollElement()
+  if (element && hasMore.value && element.scrollTop < LOAD_MORE_THRESHOLD_PX) {
+    void loadMore()
+  }
 }
 
 function onScroll(info) {
-  if (info.verticalPosition < 80) loadMore()
+  if (info.verticalPosition < LOAD_MORE_THRESHOLD_PX) void loadMore()
 }
 
 watch(
@@ -482,34 +503,45 @@ watch(
 )
 watch(
   () => chatStore.activeChannel,
-  channelId => {
-    ensureStartIndex(channelId)
-    if (channelId) {
-      Promise.all([
+  async channelId => {
+    scrollToBottom()
+    if (!channelId) {
+      loadingInitial.value = false
+      return
+    }
+
+    loadingInitial.value = true
+    try {
+      await Promise.all([
         chatStore.loadMessages(channelId),
         chatStore.loadMembers(channelId)
       ])
-        .then(() => {
-          if (channelId !== chatStore.activeChannel) return
-          startIndexes.value[channelId] = Math.max(
-            0,
-            (chatStore.channelMessages[channelId] || []).length - pageSize
-          )
-          scrollToBottom()
-        })
-        .catch(error => {
-          $q.notify({ type: 'negative', message: error.message })
-        })
+      if (channelId !== chatStore.activeChannel) return
+      await scrollToBottom()
+    } catch (error) {
+      $q.notify({ type: 'negative', message: error.message })
+      return
+    } finally {
+      if (channelId === chatStore.activeChannel) loadingInitial.value = false
     }
-    scrollToBottom()
+    fillViewport()
   },
   { immediate: true }
 )
 watch(
   () => lastMessage.value?.id,
   () => {
-    if (lastMessage.value?.author === 'me') scrollToBottom()
+    const element = getScrollElement()
+    const nearBottom =
+      element &&
+      element.scrollHeight - element.scrollTop - element.clientHeight <
+        NEAR_BOTTOM_THRESHOLD_PX
+    if (lastMessage.value?.author === 'me' || nearBottom) scrollToBottom()
   }
+)
+watch(
+  () => chatStore.channelsRevision,
+  () => void refreshChannels()
 )
 watch(
   isMobile,
@@ -527,7 +559,11 @@ watch(
 )
 
 async function refreshChannels() {
-  if (isRefreshingChannels || document.visibilityState === 'hidden') return
+  if (document.visibilityState === 'hidden') return
+  if (isRefreshingChannels) {
+    refreshQueued = true
+    return
+  }
   isRefreshingChannels = true
   try {
     await chatStore.loadChannels()
@@ -542,6 +578,10 @@ async function refreshChannels() {
     $q.notify({ type: 'negative', message: error.message })
   } finally {
     isRefreshingChannels = false
+    if (refreshQueued) {
+      refreshQueued = false
+      void refreshChannels()
+    }
   }
 }
 
@@ -550,10 +590,6 @@ function refreshChannelsWhenVisible() {
 }
 
 onMounted(async () => {
-  channelRefreshTimer = window.setInterval(
-    refreshChannelsWhenVisible,
-    CHANNEL_REFRESH_INTERVAL_MS
-  )
   window.addEventListener('focus', refreshChannelsWhenVisible)
   document.addEventListener('visibilitychange', refreshChannelsWhenVisible)
 
@@ -576,7 +612,6 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
-  window.clearInterval(channelRefreshTimer)
   window.removeEventListener('focus', refreshChannelsWhenVisible)
   document.removeEventListener('visibilitychange', refreshChannelsWhenVisible)
 })

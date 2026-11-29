@@ -31,3 +31,11 @@ export const loginValidator = vine.create({
   email: email(),
   password: vine.string(),
 })
+
+export const statusValidator = vine.create({
+  status: vine.enum(['ONLINE', 'OFFLINE', 'DND']),
+})
+
+export const notificationSettingsValidator = vine.create({
+  mode: vine.enum(['all', 'mentions', 'off']),
+})

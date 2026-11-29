@@ -1,6 +1,7 @@
 import { reactive } from 'vue'
 
 export const userStore = reactive({
+  id: '',
   firstName: '',
   lastName: '',
   email: '',
@@ -18,6 +19,7 @@ export const userStore = reactive({
 
   update(data) {
     Object.assign(this, data)
+    if (data.status) this.status = data.status.toLowerCase()
   },
 
   setAuthenticated(value) {
@@ -28,11 +30,13 @@ export const userStore = reactive({
   },
 
   clear() {
+    this.id = ''
     this.firstName = ''
     this.lastName = ''
     this.email = ''
     this.username = ''
     this.displayName = ''
+    this.notificationMode = 'all'
     this.authenticated = false
   }
 })

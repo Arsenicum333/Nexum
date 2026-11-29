@@ -66,7 +66,7 @@
                   class="rounded-borders q-mx-xs"
                   :active="userStore.notificationMode === mode.value"
                   active-class="bg-grey-3 text-weight-bold"
-                  @click="userStore.notificationMode = mode.value"
+                  @click="setMode(mode.value)"
                 >
                   <q-item-section avatar class="min-width-auto q-pr-sm">
                     <q-icon :name="mode.icon" size="xs" />
@@ -94,11 +94,11 @@
             v-close-popup
             :to="item.to"
             :class="{ 'bg-orange-1': !item.read }"
-            @click="item.read = true"
+            @click="notificationStore.markRead(item.id)"
           >
             <q-item-section avatar>
               <q-avatar color="primary" text-color="white" size="2.5rem">
-                <q-icon :name="item.icon" />
+                <q-icon :name="item.mentioned ? 'alternate_email' : 'chat'" />
               </q-avatar>
             </q-item-section>
 
@@ -142,7 +142,7 @@
               size="sm"
               color="grey-7"
               label="Clear all"
-              @click="notifications = []"
+              @click="notificationStore.clear()"
             />
           </div>
         </template>
@@ -152,9 +152,11 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { computed } from 'vue'
 import { useQuasar } from 'quasar'
 import { userStore } from '@/store/userStore'
+import { notificationStore } from '@/store/notificationStore'
+import { authApi } from '@/services/authApi'
 
 const $q = useQuasar()
 const isMobile = computed(() => $q.screen.lt.md)
@@ -165,46 +167,34 @@ const modes = [
   { value: 'off', label: 'Turn off', icon: 'notifications_off' }
 ]
 
-const notifications = ref([
-  {
-    id: 1,
-    type: 'mention',
-    icon: 'alternate_email',
-    title: 'Mariya mentioned you',
-    text: 'in #general: Hello everyone! How is the development going?',
-    time: '12:32',
-    read: false,
-    to: '/chat/general'
-  },
-  {
-    id: 2,
-    type: 'message',
-    icon: 'chat',
-    title: 'New message in #announcements',
-    text: 'The first prototype review is on Friday.',
-    time: '09:15',
-    read: false,
-    to: '/chat/general'
-  }
-])
-
 const isOff = computed(() => userStore.notificationMode === 'off')
 
 const visibleNotifications = computed(() => {
   if (isOff.value) return []
   if (userStore.notificationMode === 'mentions') {
-    return notifications.value.filter(item => item.type === 'mention')
+    return notificationStore.items.filter(item => item.mentioned)
   }
-  return notifications.value
+  return notificationStore.items
 })
 
 const unreadCount = computed(
   () => visibleNotifications.value.filter(item => !item.read).length
 )
 
+async function setMode(mode) {
+  const previous = userStore.notificationMode
+  userStore.notificationMode = mode
+  try {
+    await authApi.updateNotificationSettings(mode)
+  } catch (error) {
+    userStore.notificationMode = previous
+    $q.notify({ type: 'negative', message: error.message })
+  }
+}
+
 function markAllRead() {
   visibleNotifications.value.forEach(item => {
-    item.read = true
+    notificationStore.markRead(item.id)
   })
 }
 </script>

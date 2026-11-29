@@ -1,5 +1,7 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import db from '@adonisjs/lucid/services/db'
+import presence from '#services/presence'
+import ws from '#services/ws'
 import {
   createChannelValidator,
   createMessageValidator,
@@ -10,6 +12,8 @@ import {
 const CHANNEL_LIFETIME_DAYS = 30
 const PG_UNIQUE_VIOLATION = '23505'
 const KICK_VOTES_REQUIRED = 3
+const MESSAGES_PAGE_SIZE = 30
+const MESSAGES_MAX_PAGE_SIZE = 100
 
 export default class ChannelsController {
   async members({ auth, params, response, serialize }: HttpContext) {
@@ -56,7 +60,7 @@ export default class ChannelsController {
     const userId = String(user.id)
     const workspaceId = this.getWorkspaceId(request.input('workspaceId'), response)
     if (!workspaceId) return
-    await this.requireWorkspaceMember(workspaceId, userId, response)
+    if (!(await this.requireWorkspaceMember(workspaceId, userId, response))) return
     await this.removeExpiredChannels()
 
     const memberships = await db
@@ -112,7 +116,7 @@ export default class ChannelsController {
     const user = auth.getUserOrFail()
     const userId = String(user.id)
     const { name, type, workspaceId } = await request.validateUsing(createChannelValidator)
-    await this.requireWorkspaceMember(String(workspaceId), userId, response)
+    if (!(await this.requireWorkspaceMember(String(workspaceId), userId, response))) return
     await this.removeExpiredChannels()
 
     const existing = await db.from('channels').where('name', name).whereNull('deleted_at').first()
@@ -162,7 +166,7 @@ export default class ChannelsController {
     const user = auth.getUserOrFail()
     const userId = String(user.id)
     const { name, type, workspaceId } = await request.validateUsing(joinChannelValidator)
-    await this.requireWorkspaceMember(String(workspaceId), userId, response)
+    if (!(await this.requireWorkspaceMember(String(workspaceId), userId, response))) return
 
     await this.removeExpiredChannels()
     let channel = await db
@@ -325,7 +329,9 @@ export default class ChannelsController {
       })
     }
 
+    const affectedUserIds = await this.getChannelUserIds(channelId)
     await db.from('channels').where('id', channelId).update({ deleted_at: new Date() })
+    this.notifyChannelsChanged(affectedUserIds)
     return serialize({ message: 'Channel deleted' })
   }
 
@@ -367,6 +373,19 @@ export default class ChannelsController {
       return response.unprocessableEntity({
         message: 'You cannot invite yourself',
       })
+    }
+
+    if (channel.workspace_id) {
+      const inWorkspace = await db
+        .from('workspace_members')
+        .where('workspace_id', String(channel.workspace_id))
+        .where('user_id', String(invitee.id))
+        .first()
+      if (!inWorkspace) {
+        return response.unprocessableEntity({
+          message: 'This user is not a member of the workspace',
+        })
+      }
     }
 
     const existingMembership = await db
@@ -426,6 +445,7 @@ export default class ChannelsController {
           .delete()
       })
 
+      this.notifyChannelsChanged([String(invitee.id)])
       return serialize({
         message: `Access restored for @${invitee.username}`,
         username: invitee.username,
@@ -456,6 +476,7 @@ export default class ChannelsController {
       })
       .returning(['id'])
 
+    this.notifyChannelsChanged([String(invitee.id)])
     return response.created(
       await serialize({
         invitationId: String(invitation.id),
@@ -526,6 +547,7 @@ export default class ChannelsController {
         .update({ status: 'REVOKED', responded_at: new Date() })
     })
 
+    this.notifyChannelsChanged([String(target.id)])
     return serialize({ message: `Access revoked for @${target.username}` })
   }
 
@@ -674,6 +696,7 @@ export default class ChannelsController {
     }
 
     if (outcome.banned) {
+      this.notifyChannelsChanged([String(target.id)])
       return serialize({
         message: `@${target.username} was permanently removed from the channel`,
         votes: outcome.voteCount,
@@ -781,7 +804,7 @@ export default class ChannelsController {
     return serialize({ message: 'Invitation declined' })
   }
 
-  async messages({ auth, params, response, serialize }: HttpContext) {
+  async messages({ auth, params, request, response, serialize }: HttpContext) {
     const user = auth.getUserOrFail()
     const userId = String(user.id)
     const channelId = this.getChannelId(params.id, response)
@@ -803,13 +826,24 @@ export default class ChannelsController {
       })
     }
 
-    const messages = await db
+    const before = this.getMessageCursor(request.input('before'), response)
+    if (before === null) return
+    const requestedLimit = Number.parseInt(String(request.input('limit') ?? ''), 10)
+    const limit = Number.isNaN(requestedLimit)
+      ? MESSAGES_PAGE_SIZE
+      : Math.min(Math.max(requestedLimit, 1), MESSAGES_MAX_PAGE_SIZE)
+
+    const query = db
       .from('messages')
       .join('users', 'users.id', 'messages.author_id')
       .where('messages.channel_id', channelId)
       .whereNull('messages.deleted_at')
-      .orderBy('messages.created_at', 'desc')
-      .limit(100)
+
+    if (before) query.where('messages.id', '<', before)
+
+    const rows = await query
+      .orderBy('messages.id', 'desc')
+      .limit(limit + 1)
       .select(
         'messages.id',
         'messages.content',
@@ -818,15 +852,19 @@ export default class ChannelsController {
         'users.display_name'
       )
 
-    return serialize(
-      messages.reverse().map((message) => ({
+    const hasMore = rows.length > limit
+    const page = rows.slice(0, limit).reverse()
+
+    return serialize({
+      messages: page.map((message) => ({
         id: String(message.id),
         text: message.content,
         time: new Date(message.created_at).toISOString(),
         author: String(message.author_id) === userId ? 'me' : message.display_name,
         authorId: String(message.author_id),
-      }))
-    )
+      })),
+      hasMore,
+    })
   }
 
   async sendMessage({ auth, params, request, response, serialize }: HttpContext) {
@@ -853,7 +891,7 @@ export default class ChannelsController {
     }
 
     const now = new Date()
-    const [message] = await db.transaction(async (trx) => {
+    const { message, mentionedUserIds } = await db.transaction(async (trx) => {
       const [createdMessage] = await trx
         .insertQuery()
         .table('messages')
@@ -865,8 +903,12 @@ export default class ChannelsController {
           [...content.matchAll(/@([a-zA-Z0-9_]+)/g)].map(([, username]) => username.toLowerCase())
         ),
       ]
+      let mentionedUsers: { id: string | number }[] = []
       if (usernames.length) {
-        const mentionedUsers = await trx.from('users').whereIn('username', usernames).select('id')
+        mentionedUsers = await trx
+          .from('users')
+          .whereRaw('LOWER(username) = ANY(?)', [usernames])
+          .select('id')
 
         if (mentionedUsers.length) {
           await trx
@@ -883,18 +925,41 @@ export default class ChannelsController {
 
       await trx.from('channels').where('id', channelId).update({ last_activity_at: now })
 
-      return [createdMessage]
+      return {
+        message: createdMessage,
+        mentionedUserIds: mentionedUsers.map((mentionedUser) => String(mentionedUser.id)),
+      }
     })
 
-    return response.created(
-      await serialize({
-        id: String(message.id),
-        text: message.content,
-        time: new Date(message.created_at).toISOString(),
-        author: user.displayName,
-        authorId: userId,
-      })
+    const serializedMessage = {
+      id: String(message.id),
+      text: message.content,
+      time: new Date(message.created_at).toISOString(),
+      author: user.displayName,
+      authorId: userId,
+    }
+
+    const members = await db
+      .from('channel_members')
+      .where('channel_id', channelId)
+      .where('membership_status', 'ACTIVE')
+      .select('user_id')
+    const recipients = await presence.filterReachable(
+      members.map((member) => String(member.user_id))
     )
+    ws.emitToUsers(
+      recipients,
+      'message:new',
+      {
+        channelId,
+        channelName: channel.name,
+        workspaceId: channel.workspace_id ? String(channel.workspace_id) : null,
+        mentionedUserIds,
+        message: serializedMessage,
+      }
+    )
+
+    return response.created(await serialize(serializedMessage))
   }
 
   private serializeChannel(
@@ -918,9 +983,41 @@ export default class ChannelsController {
     }
   }
 
+  private notifyChannelsChanged(userIds: string[]) {
+    ws.emitToUsers(userIds, 'channels:changed', {})
+  }
+
+  private async getChannelUserIds(channelId: string) {
+    const members = await db
+      .from('channel_members')
+      .where('channel_id', channelId)
+      .where('membership_status', 'ACTIVE')
+      .select('user_id')
+    const invitees = await db
+      .from('invitations')
+      .where('channel_id', channelId)
+      .where('status', 'PENDING')
+      .select('invitee_id')
+    return [
+      ...new Set([
+        ...members.map((member) => String(member.user_id)),
+        ...invitees.map((invitee) => String(invitee.invitee_id)),
+      ]),
+    ]
+  }
+
   private getChannelId(value: unknown, response: HttpContext['response']) {
     if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value)) {
       response.badRequest({ message: 'Invalid channel ID' })
+      return null
+    }
+    return value
+  }
+
+  private getMessageCursor(value: unknown, response: HttpContext['response']) {
+    if (value === undefined) return undefined
+    if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value)) {
+      response.badRequest({ message: 'Invalid message cursor' })
       return null
     }
     return value

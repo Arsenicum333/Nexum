@@ -1,5 +1,18 @@
-import { reactive } from 'vue'
+import { reactive, toRaw } from 'vue'
 import { channelsApi } from '@/services/channelsApi'
+import { userStore } from '@/store/userStore'
+
+const MESSAGES_PAGE_SIZE = 30
+
+function formatMessage(message) {
+  return {
+    ...message,
+    time: new Date(message.time).toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit'
+    })
+  }
+}
 
 export const chatStore = reactive({
   activeChannel: '',
@@ -10,7 +23,11 @@ export const chatStore = reactive({
   workspaceActiveChannels: {},
   textChannels: [],
   channelMessages: {},
+  channelHasMore: {},
+  channelsRevision: 0,
+  channelLoading: {},
   channelMembers: {},
+  unreadCounts: {},
 
   get sortedChannels() {
     return [...this.textChannels].sort(
@@ -33,6 +50,7 @@ export const chatStore = reactive({
   },
 
   workspacePath(channelName) {
+    if (!this.activeWorkspaceId) return '/welcome'
     const targetChannel =
       channelName ||
       this.textChannels.find(channel => channel.id === this.activeChannel)?.name
@@ -43,6 +61,7 @@ export const chatStore = reactive({
 
   setActiveChannel(channelId) {
     this.activeChannel = channelId
+    if (channelId) delete this.unreadCounts[channelId]
     if (this.activeWorkspaceId && channelId) {
       this.workspaceActiveChannels[this.activeWorkspaceId] = channelId
     }
@@ -123,25 +142,91 @@ export const chatStore = reactive({
 
     const message = await channelsApi.sendMessage(channelId, content)
     if (!this.channelMessages[channelId]) this.channelMessages[channelId] = []
+    if (this.channelMessages[channelId].some(item => item.id === message.id))
+      return
     this.channelMessages[channelId].push({
-      ...message,
-      time: new Date(message.time).toLocaleTimeString([], {
-        hour: '2-digit',
-        minute: '2-digit'
-      }),
+      ...formatMessage(message),
       author: 'me'
     })
   },
 
-  async loadMessages(channelId) {
-    const messages = await channelsApi.messages(channelId)
-    this.channelMessages[channelId] = messages.map(message => ({
-      ...message,
-      time: new Date(message.time).toLocaleTimeString([], {
-        hour: '2-digit',
-        minute: '2-digit'
+  receiveMessage({ channelId, message }) {
+    const isMine = String(message.authorId) === String(userStore.id)
+    const received = {
+      ...formatMessage(message),
+      author: isMine ? 'me' : message.author
+    }
+
+    if (!isMine && channelId !== this.activeChannel) {
+      this.unreadCounts[channelId] = (this.unreadCounts[channelId] || 0) + 1
+    }
+
+    const buffer = this.channelLoading[channelId]
+    if (buffer) {
+      if (!buffer.some(item => item.id === message.id)) buffer.push(received)
+      return
+    }
+
+    const messages = this.channelMessages[channelId]
+    if (
+      messages &&
+      this.channelHasMore[channelId] !== undefined &&
+      !messages.some(item => item.id === message.id)
+    ) {
+      messages.push(received)
+    }
+  },
+
+  updateMemberStatus(userId, status) {
+    Object.values(this.channelMembers).forEach(members => {
+      members.forEach(member => {
+        if (member.id === String(userId)) member.status = status.toLowerCase()
       })
-    }))
+    })
+  },
+
+  async loadMessages(channelId) {
+    const buffer = []
+    this.channelLoading[channelId] = buffer
+    try {
+      const { messages, hasMore } = await channelsApi.messages(channelId, {
+        limit: MESSAGES_PAGE_SIZE
+      })
+      const loaded = messages.map(formatMessage)
+      const loadedIds = new Set(loaded.map(message => message.id))
+      this.channelMessages[channelId] = [
+        ...loaded,
+        ...buffer.filter(message => !loadedIds.has(message.id))
+      ]
+      this.channelHasMore[channelId] = hasMore
+    } finally {
+      if (toRaw(this.channelLoading[channelId]) === buffer) {
+        delete this.channelLoading[channelId]
+      }
+    }
+  },
+
+  async loadOlderMessages(channelId, { onBeforePrepend } = {}) {
+    const current = this.channelMessages[channelId] || []
+    if (!this.channelHasMore[channelId] || !current.length) return 0
+
+    const before = current[0].id
+    const { messages, hasMore } = await channelsApi.messages(channelId, {
+      before,
+      limit: MESSAGES_PAGE_SIZE
+    })
+
+    const latest = this.channelMessages[channelId]
+    if (!latest || latest[0]?.id !== before) return 0
+
+    const knownIds = new Set(latest.map(message => message.id))
+    const older = messages
+      .filter(message => !knownIds.has(message.id))
+      .map(formatMessage)
+    if (older.length) onBeforePrepend?.()
+    this.channelMessages[channelId] = [...older, ...latest]
+    this.channelHasMore[channelId] = hasMore
+    return older.length
   },
 
   async createWorkspace(name) {
@@ -197,6 +282,7 @@ export const chatStore = reactive({
     if (!removedChannel) return null
     await channelsApi.leave(removedChannel)
     delete this.channelMessages[removedChannel]
+    delete this.channelHasMore[removedChannel]
     this.setActiveChannel('')
     await this.loadChannels()
     return (
@@ -210,6 +296,7 @@ export const chatStore = reactive({
     if (!removedChannel) return null
     await channelsApi.delete(removedChannel)
     delete this.channelMessages[removedChannel]
+    delete this.channelHasMore[removedChannel]
     this.setActiveChannel('')
     await this.loadChannels()
     return (

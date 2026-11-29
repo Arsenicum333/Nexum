@@ -54,7 +54,7 @@
             class="rounded-borders q-mx-xs"
             :active="currentStatus.value === status.value"
             active-class="bg-grey-3 text-weight-bold"
-            @click="userStore.status = status.value"
+            @click="setStatus(status.value)"
           >
             <q-item-section avatar class="min-width-auto q-pr-sm">
               <q-icon name="circle" size="xs" :color="status.color" />
@@ -100,11 +100,13 @@
 
 <script setup>
 import { computed } from 'vue'
+import { useQuasar } from 'quasar'
 import { useRouter } from 'vue-router'
 import { userStore } from '@/store/userStore'
 import { authApi } from '@/services/authApi'
 
 const router = useRouter()
+const $q = useQuasar()
 
 const statuses = [
   { value: 'online', label: 'Online', color: 'positive' },
@@ -115,6 +117,17 @@ const statuses = [
 const currentStatus = computed(() =>
   statuses.find(status => status.value === userStore.status)
 )
+
+async function setStatus(status) {
+  const previous = userStore.status
+  userStore.status = status
+  try {
+    await authApi.updateStatus(status)
+  } catch (error) {
+    userStore.status = previous
+    $q.notify({ type: 'negative', message: error.message })
+  }
+}
 
 async function logout() {
   await authApi.logout()

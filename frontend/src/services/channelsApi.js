@@ -75,8 +75,14 @@ export const channelsApi = {
     })
   },
 
-  messages(channelId) {
-    return request(`/channels/${channelId}/messages`)
+  messages(channelId, { before, limit } = {}) {
+    const params = new URLSearchParams()
+    if (before) params.set('before', before)
+    if (limit) params.set('limit', String(limit))
+    const query = params.toString()
+    return request(
+      `/channels/${channelId}/messages${query ? `?${query}` : ''}`
+    )
   },
 
   sendMessage(channelId, content) {
