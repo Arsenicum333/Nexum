@@ -12,6 +12,13 @@ export const channelsApi = {
     })
   },
 
+  addWorkspaceMember(workspaceId, username) {
+    return request(`/workspaces/${workspaceId}/members`, {
+      method: 'POST',
+      body: JSON.stringify({ username })
+    })
+  },
+
   list(workspaceId) {
     return request(`/channels?workspaceId=${encodeURIComponent(workspaceId)}`)
   },

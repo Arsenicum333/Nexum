@@ -18,13 +18,20 @@ cd ../backend
 npm install
 ```
 
-Create the backend environment file:
+Create the backend environment file and generate the app key:
 ```bash
 cd backend
 cp .env.example .env
 node ace generate:key
 ```
 On Windows PowerShell, use `Copy-Item .env.example .env` instead of `cp`.
+
+The defaults in `backend/.env.example` match the PostgreSQL container from
+`docker-compose.yml`, so no other changes are needed for local development.
+
+The frontend works without an environment file and talks to
+`http://localhost:3333/api/v1`. To point it elsewhere, copy
+`frontend/.env.example` to `frontend/.env` and set `VITE_API_URL`.
 
 ## Database
 
@@ -50,6 +57,10 @@ node ace db:seed
 The seed creates the `Nexum` workspace, its initial channels, and the users
 `demo@example.com`, `alex@example.com`, and `mariya@example.com`. Their password
 is `password123`. New workspaces start with an empty channel list.
+
+Newly registered users are not in any workspace. They can create their own, or a
+workspace member can add them by nickname with the "Add people to workspace"
+button next to the workspace name.
 
 Check the database container:
 ```bash

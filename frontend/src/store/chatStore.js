@@ -17,21 +17,36 @@ function formatMessage(message) {
   }
 }
 
+function initialState() {
+  return {
+    activeChannel: '',
+    membersDialogOpen: false,
+    workspaceRailVisible: true,
+    workspaces: [],
+    activeWorkspaceId: '',
+    workspaceActiveChannels: {},
+    textChannels: [],
+    channelMessages: {},
+    channelHasMore: {},
+    channelsRevision: 0,
+    channelLoading: {},
+    channelMembers: {},
+    unreadCounts: {},
+    typing: {}
+  }
+}
+
 export const chatStore = reactive({
-  activeChannel: '',
-  membersDialogOpen: false,
-  workspaceRailVisible: true,
-  workspaces: [],
-  activeWorkspaceId: '',
-  workspaceActiveChannels: {},
-  textChannels: [],
-  channelMessages: {},
-  channelHasMore: {},
-  channelsRevision: 0,
-  channelLoading: {},
-  channelMembers: {},
-  unreadCounts: {},
-  typing: {},
+  ...initialState(),
+
+  reset() {
+    typingTimers.forEach(timer => clearTimeout(timer))
+    typingTimers.clear()
+    // channelsRevision only ever grows: watchers treat any change as
+    // "channels changed" and would refetch with a cleared session.
+    const { channelsRevision } = this
+    Object.assign(this, initialState(), { channelsRevision })
+  },
 
   get sortedChannels() {
     return [...this.textChannels].sort(
@@ -275,6 +290,11 @@ export const chatStore = reactive({
     this.channelMessages[channelId] = [...older, ...latest]
     this.channelHasMore[channelId] = hasMore
     return older.length
+  },
+
+  async addWorkspaceMember(username) {
+    if (!this.activeWorkspaceId) throw new Error('Open a workspace first')
+    return channelsApi.addWorkspaceMember(this.activeWorkspaceId, username)
   },
 
   async createWorkspace(name) {

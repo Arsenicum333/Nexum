@@ -36,6 +36,7 @@ export const userStore = reactive({
     this.email = ''
     this.username = ''
     this.displayName = ''
+    this.status = 'offline'
     this.notificationMode = 'all'
     this.authenticated = false
   }

@@ -7,6 +7,7 @@ export const socketService = {
   connect({
     onMessage,
     onChannelsChanged,
+    onWorkspacesChanged,
     onStatusChanged,
     onTyping,
     onReconnect
@@ -17,6 +18,7 @@ export const socketService = {
     })
     socket.on('message:new', onMessage)
     socket.on('channels:changed', onChannelsChanged)
+    socket.on('workspaces:changed', onWorkspacesChanged)
     socket.on('status:changed', onStatusChanged)
     socket.on('typing', onTyping)
     socket.io.on('reconnect', onReconnect)

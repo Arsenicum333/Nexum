@@ -27,7 +27,9 @@ export async function request(path, options = {}) {
   if (!response.ok) {
     const message =
       payload?.errors?.[0]?.message || payload?.message || 'Request failed'
-    throw new Error(message)
+    const error = new Error(message)
+    error.status = response.status
+    throw error
   }
 
   return getPayload(payload)
@@ -57,6 +59,13 @@ export const authApi = {
 
   async profile() {
     return request('/account/profile')
+  },
+
+  async updateProfile(data) {
+    return request('/account/profile', {
+      method: 'PATCH',
+      body: JSON.stringify(data)
+    })
   },
 
   async updateStatus(status) {

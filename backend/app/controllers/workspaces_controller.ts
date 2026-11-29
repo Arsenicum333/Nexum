@@ -1,6 +1,10 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import db from '@adonisjs/lucid/services/db'
-import { createWorkspaceValidator } from '#validators/workspace'
+import ws from '#services/ws'
+import {
+  addWorkspaceMemberValidator,
+  createWorkspaceValidator
+} from '#validators/workspace'
 
 export default class WorkspacesController {
   async index({ auth, serialize }: HttpContext) {
@@ -68,5 +72,58 @@ export default class WorkspacesController {
       }
       throw error
     }
+  }
+
+  async addMember({ auth, params, request, response, serialize }: HttpContext) {
+    const user = auth.getUserOrFail()
+    const workspaceId = String(params.id)
+    if (!/^[1-9]\d*$/.test(workspaceId)) {
+      return response.badRequest({ message: 'Invalid workspace ID' })
+    }
+    const { username } = await request.validateUsing(
+      addWorkspaceMemberValidator
+    )
+
+    const actorMembership = await db
+      .from('workspace_members')
+      .where('workspace_id', workspaceId)
+      .where('user_id', String(user.id))
+      .first()
+    if (!actorMembership) {
+      return response.forbidden({
+        message: 'You are not a member of this workspace'
+      })
+    }
+
+    const invitee = await db
+      .from('users')
+      .whereRaw('LOWER(username) = LOWER(?)', [username])
+      .first()
+    if (!invitee) return response.notFound({ message: 'User not found' })
+
+    const [added] = await db
+      .insertQuery()
+      .table('workspace_members')
+      .insert({
+        workspace_id: workspaceId,
+        user_id: String(invitee.id),
+        role: 'MEMBER'
+      })
+      .onConflict(['workspace_id', 'user_id'])
+      .ignore()
+      .returning(['id'])
+    if (!added) {
+      return response.conflict({
+        message: `@${invitee.username} is already in this workspace`
+      })
+    }
+
+    ws.emitToUsers([String(invitee.id)], 'workspaces:changed', {})
+    return response.created(
+      await serialize({
+        message: `@${invitee.username} was added to the workspace`,
+        username: invitee.username
+      })
+    )
   }
 }

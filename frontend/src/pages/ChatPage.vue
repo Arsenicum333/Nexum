@@ -8,7 +8,20 @@
         class="q-pa-md text-weight-bold text-subtitle1 row items-center justify-between border-bottom"
       >
         <span class="ellipsis">{{ currentWorkspaceName }}</span>
-        <div class="row items-center">
+        <div class="row items-center no-wrap">
+          <q-btn
+            v-if="chatStore.activeWorkspaceId"
+            flat
+            round
+            dense
+            icon="person_add"
+            size="sm"
+            color="grey-7"
+            aria-label="Add people to workspace"
+            @click="openAddWorkspaceMemberDialog"
+          >
+            <q-tooltip>Add people to workspace</q-tooltip>
+          </q-btn>
           <q-btn
             v-if="isMobile"
             flat
@@ -336,6 +349,42 @@
       </q-card>
     </q-dialog>
 
+    <q-dialog v-model="addWorkspaceMemberDialog">
+      <q-card class="chat-dialog">
+        <q-card-section class="row items-center justify-between">
+          <div>
+            <div class="text-h6">Add people</div>
+            <div class="text-caption text-grey-6">
+              to {{ currentWorkspaceName }}
+            </div>
+          </div>
+          <q-btn v-close-popup flat round dense icon="close" />
+        </q-card-section>
+        <q-form @submit="addWorkspaceMember">
+          <q-card-section>
+            <q-input
+              v-model="workspaceMemberUsername"
+              outlined
+              autofocus
+              label="Nickname"
+              prefix="@"
+              hint="They will see this workspace right away"
+              :rules="[value => !!value?.trim() || 'Enter a nickname']"
+            />
+          </q-card-section>
+          <q-card-actions align="right" class="q-px-md q-pb-md">
+            <q-btn v-close-popup flat label="Cancel" />
+            <q-btn
+              color="primary"
+              label="Add"
+              type="submit"
+              :loading="workspaceMemberSubmitting"
+            />
+          </q-card-actions>
+        </q-form>
+      </q-card>
+    </q-dialog>
+
     <q-dialog v-model="chatStore.membersDialogOpen">
       <q-card class="chat-dialog members-dialog">
         <q-card-section class="row items-center justify-between">
@@ -417,6 +466,9 @@ const showChannels = ref(true)
 const newChannelName = ref('')
 const newChannelType = ref('public')
 const inviteUsername = ref('')
+const addWorkspaceMemberDialog = ref(false)
+const workspaceMemberUsername = ref('')
+const workspaceMemberSubmitting = ref(false)
 const inviteSubmitting = ref(false)
 const scrollArea = ref(null)
 const loadingMore = ref(false)
@@ -608,7 +660,7 @@ watch(
 )
 
 async function refreshChannels() {
-  if (document.visibilityState === 'hidden') return
+  if (document.visibilityState === 'hidden' || !userStore.authenticated) return
   if (isRefreshingChannels) {
     refreshQueued = true
     return
@@ -779,6 +831,26 @@ async function inviteMember() {
     $q.notify({ type: 'negative', message: error.message })
   } finally {
     inviteSubmitting.value = false
+  }
+}
+
+function openAddWorkspaceMemberDialog() {
+  workspaceMemberUsername.value = ''
+  addWorkspaceMemberDialog.value = true
+}
+
+async function addWorkspaceMember() {
+  const username = workspaceMemberUsername.value.trim().replace(/^@/, '')
+  if (!username || workspaceMemberSubmitting.value) return
+  workspaceMemberSubmitting.value = true
+  try {
+    const result = await chatStore.addWorkspaceMember(username)
+    addWorkspaceMemberDialog.value = false
+    $q.notify({ type: 'positive', message: result.message })
+  } catch (error) {
+    $q.notify({ type: 'negative', message: error.message })
+  } finally {
+    workspaceMemberSubmitting.value = false
   }
 }
 

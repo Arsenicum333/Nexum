@@ -216,6 +216,19 @@ async function reloadActiveChannel() {
   }
 }
 
+async function refreshWorkspaces() {
+  try {
+    const hadWorkspaces = chatStore.workspaces.length > 0
+    await chatStore.loadWorkspaces()
+    if (!hadWorkspaces && chatStore.workspaces.length) {
+      $q.notify({ type: 'positive', message: 'You were added to a workspace' })
+      if (route.path === '/welcome') await router.push(chatStore.workspacePath())
+    }
+  } catch (error) {
+    $q.notify({ type: 'negative', message: error.message })
+  }
+}
+
 function notifyAboutMessage(payload) {
   const notification = notificationStore.fromMessage(payload)
   if (!notification) return
@@ -261,6 +274,7 @@ async function connectSocket() {
         notifyAboutMessage(payload)
       },
       onChannelsChanged: () => chatStore.channelsRevision++,
+      onWorkspacesChanged: refreshWorkspaces,
       onTyping: payload => chatStore.receiveTyping(payload),
       onStatusChanged: ({ userId, status }) => {
         chatStore.updateMemberStatus(userId, status)

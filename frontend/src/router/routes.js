@@ -1,3 +1,5 @@
+import { LAST_ROUTE_KEY } from '@/services/session'
+
 const routes = [
   {
     path: '/',
@@ -7,7 +9,7 @@ const routes = [
         path: '',
         redirect: () => {
           if (typeof window === 'undefined') return '/chat/general'
-          const lastRoute = localStorage.getItem('nexum:last-route')
+          const lastRoute = localStorage.getItem(LAST_ROUTE_KEY)
           const isValidRoute =
             lastRoute === '/account/edit' ||
             lastRoute === '/welcome' ||

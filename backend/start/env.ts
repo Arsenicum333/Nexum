@@ -21,6 +21,8 @@ export default await Env.create(new URL('../', import.meta.url), {
   // App
   APP_KEY: Env.schema.secret(),
   APP_URL: Env.schema.string({ format: 'url', tld: false }),
+  // Comma-separated list of browser origins allowed to call the API and socket
+  CORS_ORIGINS: Env.schema.string.optional(),
 
   // Database
   DB_HOST: Env.schema.string(),

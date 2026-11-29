@@ -76,6 +76,7 @@
           icon="send"
           color="primary"
           aria-label="Send command"
+          :loading="isSubmitting"
           @click="submitCommand"
         />
       </template>
@@ -97,6 +98,7 @@ const route = useRoute()
 const router = useRouter()
 const command = ref('')
 const commandInput = ref(null)
+const isSubmitting = ref(false)
 
 const currentChannelName = computed(() => {
   const channel = chatStore.textChannels.find(
@@ -289,8 +291,9 @@ function onEnter() {
 
 async function submitCommand() {
   const value = command.value.trim()
-  if (!value) return
+  if (!value || isSubmitting.value) return
 
+  isSubmitting.value = true
   let submitted = true
   try {
     if (value.startsWith('/')) {
@@ -316,12 +319,14 @@ async function submitCommand() {
   } catch (error) {
     $q.notify({ type: 'negative', message: error.message })
     submitted = false
+  } finally {
+    isSubmitting.value = false
   }
 
-  if (submitted) {
+  if (submitted && command.value.trim() === value) {
     command.value = ''
-    commandInput.value?.focus()
   }
+  if (submitted) commandInput.value?.focus()
 }
 
 async function sendMessage(value) {

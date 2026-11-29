@@ -383,7 +383,7 @@ export default class ChannelsController {
         .first()
       if (!inWorkspace) {
         return response.unprocessableEntity({
-          message: 'This user is not a member of the workspace',
+          message: `@${invitee.username} is not in this workspace yet; add them to the workspace first`,
         })
       }
     }

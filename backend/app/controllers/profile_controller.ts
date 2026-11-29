@@ -1,7 +1,11 @@
 import UserTransformer from '#transformers/user_transformer'
 import presence from '#services/presence'
 import db from '@adonisjs/lucid/services/db'
-import { notificationSettingsValidator, statusValidator } from '#validators/user'
+import {
+  notificationSettingsValidator,
+  statusValidator,
+  updateProfileValidator,
+} from '#validators/user'
 import type { HttpContext } from '@adonisjs/core/http'
 
 type NotificationMode = 'all' | 'mentions' | 'off'
@@ -9,6 +13,51 @@ type NotificationMode = 'all' | 'mentions' | 'off'
 export default class ProfileController {
   async show({ auth, serialize }: HttpContext) {
     return serialize(UserTransformer.transform(auth.getUserOrFail()))
+  }
+
+  async update({ auth, request, response, serialize }: HttpContext) {
+    const user = auth.getUserOrFail()
+    const { firstName, lastName, displayName, username, email } =
+      await request.validateUsing(updateProfileValidator)
+
+    const usernameTaken = await db
+      .from('users')
+      .whereRaw('LOWER(username) = LOWER(?)', [username])
+      .whereNot('id', String(user.id))
+      .first()
+    if (usernameTaken) {
+      return response.conflict({ message: 'A user with this username already exists' })
+    }
+
+    const emailTaken = await db
+      .from('users')
+      .whereRaw('LOWER(email) = LOWER(?)', [email])
+      .whereNot('id', String(user.id))
+      .first()
+    if (emailTaken) {
+      return response.conflict({ message: 'A user with this email already exists' })
+    }
+
+    user.merge({
+      firstName,
+      lastName,
+      displayName: displayName || `${firstName} ${lastName}`,
+      username,
+      email,
+    })
+
+    try {
+      await user.save()
+    } catch (error) {
+      if ((error as { code?: string } | null)?.code === '23505') {
+        return response.conflict({
+          message: 'A user with this username or email already exists',
+        })
+      }
+      throw error
+    }
+
+    return serialize(UserTransformer.transform(user))
   }
 
   async updateStatus({ auth, request, serialize }: HttpContext) {

@@ -1,10 +1,10 @@
 import type { Server as HttpServer } from 'node:http'
 import { Server } from 'socket.io'
-import app from '@adonisjs/core/services/app'
 import { Secret } from '@adonisjs/core/helpers'
 import logger from '@adonisjs/core/services/logger'
 import type { Socket } from 'socket.io'
 import User from '#models/user'
+import { allowedOrigins } from '#config/cors'
 
 interface PresenceHandlers {
   connected(userId: string): Promise<void>
@@ -23,7 +23,7 @@ class Ws {
     if (this.io) return
 
     this.io = new Server(httpServer, {
-      cors: { origin: app.inDev ? true : [] },
+      cors: { origin: allowedOrigins },
     })
 
     this.io.use(async (socket, next) => {

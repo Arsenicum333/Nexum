@@ -28,6 +28,7 @@ router
     router
       .group(() => {
         router.get('profile', [controllers.Profile, 'show'])
+        router.patch('profile', [controllers.Profile, 'update'])
         router.patch('status', [controllers.Profile, 'updateStatus'])
         router.get('notifications', [controllers.Profile, 'notifications'])
         router.patch('notifications', [controllers.Profile, 'updateNotifications'])
@@ -41,6 +42,7 @@ router
       .group(() => {
         router.get('', [controllers.Workspaces, 'index'])
         router.post('', [controllers.Workspaces, 'store'])
+        router.post(':id/members', [controllers.Workspaces, 'addMember'])
       })
       .prefix('workspaces')
       .as('workspaces')

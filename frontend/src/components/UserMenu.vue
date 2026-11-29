@@ -104,6 +104,7 @@ import { useQuasar } from 'quasar'
 import { useRouter } from 'vue-router'
 import { userStore } from '@/store/userStore'
 import { authApi } from '@/services/authApi'
+import { resetSession } from '@/services/session'
 
 const router = useRouter()
 const $q = useQuasar()
@@ -130,9 +131,14 @@ async function setStatus(status) {
 }
 
 async function logout() {
-  await authApi.logout()
-  userStore.clear()
-  router.push('/auth/login')
+  try {
+    await authApi.logout()
+  } catch {
+    // The local session is cleared even if the server request fails
+  } finally {
+    resetSession()
+    await router.push('/auth/login')
+  }
 }
 </script>
 

@@ -82,7 +82,13 @@
             </div>
 
             <div class="col-12">
-              <q-input v-model="displayName" outlined label="Display name" />
+              <q-input
+                v-model="displayName"
+                outlined
+                label="Display name"
+                hint="Leave empty to use your first and last name"
+                maxlength="40"
+              />
             </div>
 
             <div class="col-12">
@@ -115,6 +121,7 @@
             color="primary"
             label="Save changes"
             no-caps
+            :loading="isSaving"
             class="q-mt-md full-width-xs"
           />
         </q-form>
@@ -124,28 +131,51 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useQuasar } from 'quasar'
 import { userStore } from '@/store/userStore'
+import { authApi } from '@/services/authApi'
 
 const $q = useQuasar()
 const isMobile = computed(() => $q.screen.lt.sm)
 
-const firstName = ref(userStore.firstName)
-const lastName = ref(userStore.lastName)
-const displayName = ref(userStore.displayName)
-const username = ref(userStore.username)
-const email = ref(userStore.email)
+const firstName = ref('')
+const lastName = ref('')
+const displayName = ref('')
+const username = ref('')
+const email = ref('')
+const isSaving = ref(false)
 
-function onSubmit() {
-  userStore.update({
-    firstName: firstName.value.trim(),
-    lastName: lastName.value.trim(),
-    displayName: displayName.value.trim(),
-    username: username.value.trim(),
-    email: email.value.trim()
-  })
-  $q.notify({ type: 'positive', message: 'Changes saved' })
+function fillForm() {
+  firstName.value = userStore.firstName
+  lastName.value = userStore.lastName
+  displayName.value = userStore.displayName
+  username.value = userStore.username
+  email.value = userStore.email
+}
+
+fillForm()
+watch(() => userStore.id, fillForm)
+
+async function onSubmit() {
+  if (isSaving.value) return
+  isSaving.value = true
+  try {
+    const user = await authApi.updateProfile({
+      firstName: firstName.value.trim(),
+      lastName: lastName.value.trim(),
+      displayName: displayName.value.trim(),
+      username: username.value.trim().replace(/^@/, ''),
+      email: email.value.trim()
+    })
+    userStore.update(user)
+    fillForm()
+    $q.notify({ type: 'positive', message: 'Changes saved' })
+  } catch (error) {
+    $q.notify({ type: 'negative', message: error.message })
+  } finally {
+    isSaving.value = false
+  }
 }
 </script>
 
