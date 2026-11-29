@@ -84,13 +84,13 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
-import { computed } from 'vue'
+import { ref, computed, watch, onUnmounted } from 'vue'
 import { useQuasar } from 'quasar'
 import { useRoute, useRouter } from 'vue-router'
 import UserMenu from '@/components/UserMenu.vue'
 import { chatStore } from '@/store/chatStore'
 import { userStore } from '@/store/userStore'
+import { socketService } from '@/services/socket'
 
 const $q = useQuasar()
 const route = useRoute()
@@ -191,6 +191,77 @@ const mentionOptions = computed(() => {
       member.id !== 'me' &&
       member.username.toLowerCase().startsWith(mentionQuery.value)
   )
+})
+
+const TYPING_THROTTLE_MS = 100
+const TYPING_KEEPALIVE_MS = 5000
+let typingChannelId = ''
+let lastSentText = ''
+let lastSentAt = 0
+let typingTimer = null
+let keepAliveTimer = null
+
+const draftChannelId = computed(() => {
+  const channel = currentChannel.value
+  if (!route.path.includes('/chat/') || !channel || channel.invited) return ''
+  return channel.id
+})
+
+function draftText(value) {
+  return value.startsWith('/') || !value.trim() ? '' : value
+}
+
+function emitTyping(channelId, text) {
+  clearTimeout(typingTimer)
+  typingTimer = null
+  socketService.sendTyping(channelId, text)
+  typingChannelId = text ? channelId : ''
+  lastSentText = text
+  lastSentAt = Date.now()
+
+  clearInterval(keepAliveTimer)
+  keepAliveTimer = text
+    ? setInterval(
+        () => socketService.sendTyping(channelId, lastSentText),
+        TYPING_KEEPALIVE_MS
+      )
+    : null
+}
+
+function stopTyping() {
+  if (typingChannelId) emitTyping(typingChannelId, '')
+  clearTimeout(typingTimer)
+  typingTimer = null
+}
+
+function updateTyping() {
+  const channelId = draftChannelId.value
+  const text = channelId && userStore.status !== 'offline' ? draftText(command.value) : ''
+
+  if (typingChannelId && typingChannelId !== channelId) stopTyping()
+  if (!channelId) return
+  if (!text) {
+    stopTyping()
+    return
+  }
+  if (text === lastSentText && typingChannelId === channelId) return
+
+  const wait = TYPING_THROTTLE_MS - (Date.now() - lastSentAt)
+  if (wait <= 0) {
+    emitTyping(channelId, text)
+  } else if (!typingTimer) {
+    typingTimer = setTimeout(() => {
+      typingTimer = null
+      updateTyping()
+    }, wait)
+  }
+}
+
+watch([command, draftChannelId, () => userStore.status], updateTyping)
+
+onUnmounted(() => {
+  stopTyping()
+  clearInterval(keepAliveTimer)
 })
 
 function insertMention(member) {

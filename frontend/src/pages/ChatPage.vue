@@ -256,11 +256,51 @@
         </template>
       </q-scroll-area>
 
-      <div v-if="typingUser" class="q-px-md q-py-xs text-caption text-grey-7">
+      <div
+        v-if="previewedTyper"
+        class="draft-preview q-mx-md q-mb-xs q-pa-sm rounded-borders bg-grey-1"
+      >
+        <div class="row items-center justify-between q-mb-xs">
+          <span class="text-caption text-grey-7">
+            <b>{{ previewedTyper.name }}</b> is writing
+          </span>
+          <q-btn
+            flat
+            round
+            dense
+            size="xs"
+            icon="close"
+            aria-label="Close draft preview"
+            @click="previewUserId = ''"
+          />
+        </div>
+        <div class="draft-text text-body2 text-grey-9">{{
+          previewedTyper.text
+        }}</div>
+      </div>
+
+      <div
+        v-if="typingUsers.length"
+        class="q-px-md q-py-xs text-caption text-grey-7"
+      >
         <span class="row items-center no-wrap">
           <q-spinner-dots size="1.25rem" color="grey-7" class="q-mr-xs" />
-          <b>{{ typingUser }}</b
-          >&nbsp;is typing...
+          <span class="ellipsis">
+            <template v-for="(typer, index) in typingUsers" :key="typer.userId">
+              <span v-if="index">{{
+                index === typingUsers.length - 1 ? ' and ' : ', '
+              }}</span>
+              <a
+                href="#"
+                class="typing-name text-weight-bold"
+                :class="{ 'text-primary': typer.userId === previewUserId }"
+                :title="`See what @${typer.username} is writing`"
+                @click.prevent="toggleDraftPreview(typer.userId)"
+                >{{ typer.name }}</a
+              >
+            </template>
+            {{ typingUsers.length === 1 ? 'is' : 'are' }} typing...
+          </span>
         </span>
       </div>
     </div>
@@ -403,7 +443,11 @@ const currentWorkspaceName = computed(
       workspace => workspace.id === chatStore.activeWorkspaceId
     )?.name || 'Nexum'
 )
-const typingUser = computed(() => '')
+const previewUserId = ref('')
+const typingUsers = computed(() => chatStore.typingUsers(chatStore.activeChannel))
+const previewedTyper = computed(() =>
+  typingUsers.value.find(typer => typer.userId === previewUserId.value)
+)
 const members = computed(() => chatStore.getMembers(userStore))
 const sortedChannels = computed(() => chatStore.sortedChannels)
 const lastMessage = computed(() => {
@@ -424,6 +468,10 @@ const hasMore = computed(
 function syncChannelFromRoute(channelName) {
   const channel = chatStore.textChannels.find(item => item.name === channelName)
   if (channel) chatStore.setActiveChannel(channel.id)
+}
+
+function toggleDraftPreview(userId) {
+  previewUserId.value = previewUserId.value === userId ? '' : userId
 }
 
 function selectChannel(channel) {
@@ -504,6 +552,7 @@ watch(
 watch(
   () => chatStore.activeChannel,
   async channelId => {
+    previewUserId.value = ''
     scrollToBottom()
     if (!channelId) {
       loadingInitial.value = false
@@ -765,6 +814,23 @@ async function openMembersDialog() {
 .chat-dialog {
   width: 26.25rem;
   max-width: calc(100vw - 1.5rem);
+}
+
+.typing-name {
+  color: inherit;
+  text-decoration: underline dotted;
+  cursor: pointer;
+}
+
+.draft-preview {
+  border: 1px dashed #bdbdbd;
+}
+
+.draft-text {
+  max-height: 6rem;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .members-dialog {

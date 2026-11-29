@@ -3,6 +3,7 @@ import { Server } from 'socket.io'
 import app from '@adonisjs/core/services/app'
 import { Secret } from '@adonisjs/core/helpers'
 import logger from '@adonisjs/core/services/logger'
+import type { Socket } from 'socket.io'
 import User from '#models/user'
 
 interface PresenceHandlers {
@@ -10,10 +11,15 @@ interface PresenceHandlers {
   disconnected(userId: string): Promise<void>
 }
 
+interface TypingHandlers {
+  handle(socket: Socket, payload: unknown): Promise<void>
+  stop(socket: Socket): Promise<void>
+}
+
 class Ws {
   io?: Server
 
-  boot(httpServer: HttpServer, presence: PresenceHandlers) {
+  boot(httpServer: HttpServer, presence: PresenceHandlers, typing: TypingHandlers) {
     if (this.io) return
 
     this.io = new Server(httpServer, {
@@ -45,7 +51,21 @@ class Ws {
         logger.error({ err: error }, 'Failed to update presence on connect')
       }
 
+      socket.on('typing', async (payload) => {
+        try {
+          await typing.handle(socket, payload)
+        } catch (error) {
+          logger.error({ err: error }, 'Failed to broadcast typing state')
+        }
+      })
+
       socket.on('disconnect', async () => {
+        try {
+          await typing.stop(socket)
+        } catch (error) {
+          logger.error({ err: error }, 'Failed to clear typing state')
+        }
+
         try {
           const remaining = await this.io?.in(room).fetchSockets()
           if (!remaining?.length) await presence.disconnected(userId)

@@ -261,13 +261,17 @@ async function connectSocket() {
         notifyAboutMessage(payload)
       },
       onChannelsChanged: () => chatStore.channelsRevision++,
+      onTyping: payload => chatStore.receiveTyping(payload),
       onStatusChanged: ({ userId, status }) => {
         chatStore.updateMemberStatus(userId, status)
         if (String(userId) === String(userStore.id)) {
           userStore.status = status.toLowerCase()
         }
       },
-      onReconnect: reloadActiveChannel
+      onReconnect: () => {
+        chatStore.resetTyping()
+        reloadActiveChannel()
+      }
     })
   } catch (error) {
     $q.notify({ type: 'negative', message: error.message })
@@ -301,6 +305,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   socketService.disconnect()
+  chatStore.resetTyping()
   notificationStore.clear()
   window.removeEventListener('pointerdown', requestNotificationPermission)
   window.removeEventListener('keydown', requestNotificationPermission)
