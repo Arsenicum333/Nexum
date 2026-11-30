@@ -330,6 +330,13 @@ async function submitCommand() {
 }
 
 async function sendMessage(value) {
+  if (userStore.status === 'offline') {
+    $q.notify({
+      type: 'info',
+      message: 'You are offline. Switch to online to send messages'
+    })
+    return false
+  }
   try {
     await chatStore.addMessage(value)
     return true
@@ -420,7 +427,7 @@ async function runCommand(value) {
         ? await chatStore.revokeMember(username)
         : await chatStore.kickMember(username)
     $q.notify({
-      type: result?.banned === false ? 'info' : 'positive',
+      type: 'positive',
       message: result?.message || `/${commandName} completed`
     })
     return true

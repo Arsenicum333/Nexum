@@ -210,7 +210,10 @@ async function reloadActiveChannel() {
   chatStore.channelsRevision++
   if (!chatStore.activeChannel) return
   try {
-    await chatStore.loadMessages(chatStore.activeChannel)
+    await Promise.all([
+      chatStore.loadMessages(chatStore.activeChannel),
+      chatStore.loadMembers(chatStore.activeChannel)
+    ])
   } catch (error) {
     $q.notify({ type: 'negative', message: error.message })
   }
@@ -276,9 +279,12 @@ async function connectSocket() {
       onChannelsChanged: () => chatStore.channelsRevision++,
       onWorkspacesChanged: refreshWorkspaces,
       onTyping: payload => chatStore.receiveTyping(payload),
-      onStatusChanged: ({ userId, status }) => {
+      onStatusChanged: ({ userId, status, changedAt }) => {
         chatStore.updateMemberStatus(userId, status)
         if (String(userId) === String(userStore.id)) {
+          if (status === 'OFFLINE' && !chatStore.offlineSince) {
+            chatStore.offlineSince = changedAt || new Date().toISOString()
+          }
           userStore.status = status.toLowerCase()
         }
       },
@@ -295,7 +301,11 @@ async function connectSocket() {
 watch(
   () => userStore.status,
   (status, previous) => {
-    if (previous === 'offline' && status !== 'offline') reloadActiveChannel()
+    if (previous !== 'offline' || status === 'offline') return
+    reloadActiveChannel()
+    chatStore.catchUpAfterOffline().catch(error => {
+      $q.notify({ type: 'negative', message: error.message })
+    })
   }
 )
 

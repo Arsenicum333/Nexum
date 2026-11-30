@@ -32,7 +32,8 @@ function initialState() {
     channelLoading: {},
     channelMembers: {},
     unreadCounts: {},
-    typing: {}
+    typing: {},
+    offlineSince: ''
   }
 }
 
@@ -292,6 +293,17 @@ export const chatStore = reactive({
     return older.length
   },
 
+  async catchUpAfterOffline() {
+    const since = this.offlineSince
+    this.offlineSince = ''
+    if (!since) return
+    const missed = await channelsApi.missed(since)
+    missed.forEach(({ channelId, count }) => {
+      if (channelId === this.activeChannel || !count) return
+      this.unreadCounts[channelId] = (this.unreadCounts[channelId] || 0) + count
+    })
+  },
+
   async addWorkspaceMember(username) {
     if (!this.activeWorkspaceId) throw new Error('Open a workspace first')
     return channelsApi.addWorkspaceMember(this.activeWorkspaceId, username)
@@ -337,9 +349,9 @@ export const chatStore = reactive({
       isPrivate ? 'PRIVATE' : 'PUBLIC',
       this.activeWorkspaceId
     )
-    if (!this.textChannels.some(item => item.id === channel.id)) {
-      this.textChannels.push(channel)
-    }
+    const index = this.textChannels.findIndex(item => item.id === channel.id)
+    if (index === -1) this.textChannels.push(channel)
+    else this.textChannels[index] = channel
     if (!this.channelMessages[channel.id]) this.channelMessages[channel.id] = []
     this.setActiveChannel(channel.id)
     return channel

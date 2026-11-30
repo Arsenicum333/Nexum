@@ -1,5 +1,6 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import db from '@adonisjs/lucid/services/db'
+import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import presence from '#services/presence'
 import ws from '#services/ws'
 import {
@@ -112,6 +113,35 @@ export default class ChannelsController {
     return serialize([...channels.values()])
   }
 
+  async missed({ auth, request, response, serialize }: HttpContext) {
+    const user = auth.getUserOrFail()
+    const since = new Date(String(request.input('since') ?? ''))
+    if (Number.isNaN(since.getTime())) {
+      return response.badRequest({ message: 'A valid "since" timestamp is required' })
+    }
+
+    const rows = await db
+      .from('messages')
+      .join('channel_members', 'channel_members.channel_id', 'messages.channel_id')
+      .join('channels', 'channels.id', 'messages.channel_id')
+      .where('channel_members.user_id', String(user.id))
+      .where('channel_members.membership_status', 'ACTIVE')
+      .whereNull('channels.deleted_at')
+      .whereNull('messages.deleted_at')
+      .whereNot('messages.author_id', String(user.id))
+      .where('messages.created_at', '>', since)
+      .groupBy('messages.channel_id')
+      .select('messages.channel_id')
+      .count('* as total')
+
+    return serialize(
+      rows.map((row) => ({
+        channelId: String(row.channel_id),
+        count: Number(row.total),
+      }))
+    )
+  }
+
   async store({ auth, request, response, serialize }: HttpContext) {
     const user = auth.getUserOrFail()
     const userId = String(user.id)
@@ -119,10 +149,15 @@ export default class ChannelsController {
     if (!(await this.requireWorkspaceMember(String(workspaceId), userId, response))) return
     await this.removeExpiredChannels()
 
-    const existing = await db.from('channels').where('name', name).whereNull('deleted_at').first()
+    const existing = await db
+      .from('channels')
+      .where('name', name)
+      .where('workspace_id', String(workspaceId))
+      .whereNull('deleted_at')
+      .first()
     if (existing) {
       return response.conflict({
-        message: 'A channel with this name already exists',
+        message: 'A channel with this name already exists in this workspace',
       })
     }
 
@@ -155,7 +190,7 @@ export default class ChannelsController {
     } catch (error) {
       if (this.isUniqueViolation(error)) {
         return response.conflict({
-          message: 'A channel with this name already exists',
+          message: 'A channel with this name already exists in this workspace',
         })
       }
       throw error
@@ -209,7 +244,7 @@ export default class ChannelsController {
       } catch (error) {
         if (this.isUniqueViolation(error)) {
           return response.conflict({
-            message: 'A channel with this name already exists',
+            message: 'A channel with this name already exists in this workspace',
           })
         }
         throw error
@@ -232,36 +267,25 @@ export default class ChannelsController {
         message: 'You were permanently removed from this channel',
       })
     }
-    if (membership?.membership_status === 'KICKED') {
-      return response.forbidden({
-        message: 'You were removed from this channel',
-      })
-    }
     if (membership?.membership_status === 'ACTIVE') {
       return serialize(this.serializeChannel(channel, userId))
     }
-    if (channel.channel_type === 'PRIVATE') {
+    const pendingInvitation = await db
+      .from('invitations')
+      .where('channel_id', channel.id)
+      .where('invitee_id', userId)
+      .where('status', 'PENDING')
+      .first()
+    if (channel.channel_type === 'PRIVATE' && !pendingInvitation) {
       return response.forbidden({
         message: 'You need an invitation to join this private channel',
       })
     }
 
-    if (membership) {
-      await db.from('channel_members').where('id', membership.id).update({
-        membership_status: 'ACTIVE',
-        role: 'MEMBER',
-        joined_at: new Date(),
-        left_at: null,
-      })
-    } else {
-      await db.insertQuery().table('channel_members').insert({
-        channel_id: channel.id,
-        user_id: userId,
-        role: 'MEMBER',
-        membership_status: 'ACTIVE',
-        joined_at: new Date(),
-      })
-    }
+    await db.transaction(async (trx) => {
+      await this.activateMembership(trx, String(channel.id), userId, membership)
+      await this.acceptPendingInvitations(trx, String(channel.id), userId)
+    })
 
     channel = await db
       .from('channels')
@@ -404,8 +428,8 @@ export default class ChannelsController {
       .where('user_id', String(invitee.id))
       .whereNull('revoked_at')
       .first()
-    if (activeBan || existingMembership?.membership_status === 'KICKED') {
-      if (!activeBan || !isOwner) {
+    if (activeBan) {
+      if (!isOwner) {
         return response.forbidden({
           message: 'Only the channel owner can restore this user',
         })
@@ -610,16 +634,8 @@ export default class ChannelsController {
     const outcome = await db.transaction(async (trx) => {
       await trx.from('channels').where('id', channelId).forUpdate().first()
 
+      let voteCount = 0
       if (!isOwner) {
-        const existingVote = await trx
-          .from('kick_votes')
-          .where('channel_id', channelId)
-          .where('target_user_id', String(target.id))
-          .where('voter_user_id', userId)
-          .first()
-        if (existingVote) {
-          return { voteCount: 0, banned: false, alreadyVoted: true }
-        }
         await trx
           .insertQuery()
           .table('kick_votes')
@@ -628,6 +644,8 @@ export default class ChannelsController {
             target_user_id: String(target.id),
             voter_user_id: userId,
           })
+          .onConflict(['channel_id', 'target_user_id', 'voter_user_id'])
+          .ignore()
         const votes = await trx
           .from('kick_votes')
           .join('channel_members', 'channel_members.user_id', 'kick_votes.voter_user_id')
@@ -637,34 +655,41 @@ export default class ChannelsController {
           .where('channel_members.membership_status', 'ACTIVE')
           .count('* as total')
           .first()
-        const voteCount = Number(votes?.total || 0)
-        if (voteCount < KICK_VOTES_REQUIRED) {
-          return { voteCount, banned: false }
-        }
+        voteCount = Number(votes?.total || 0)
       }
 
-      const activeBan = await trx
-        .from('channel_bans')
-        .where('channel_id', channelId)
-        .where('user_id', String(target.id))
-        .whereNull('revoked_at')
-        .first()
-      if (activeBan) {
-        await trx.from('channel_bans').where('id', activeBan.id).update({
-          reason: 'Kicked from channel',
-          created_by: userId,
-        })
-      } else {
-        await trx
-          .insertQuery()
-          .table('channel_bans')
-          .insert({
-            channel_id: channelId,
-            user_id: String(target.id),
+      const banned = isOwner || voteCount >= KICK_VOTES_REQUIRED
+      if (banned) {
+        const activeBan = await trx
+          .from('channel_bans')
+          .where('channel_id', channelId)
+          .where('user_id', String(target.id))
+          .whereNull('revoked_at')
+          .first()
+        if (activeBan) {
+          await trx.from('channel_bans').where('id', activeBan.id).update({
             reason: 'Kicked from channel',
             created_by: userId,
           })
+        } else {
+          await trx
+            .insertQuery()
+            .table('channel_bans')
+            .insert({
+              channel_id: channelId,
+              user_id: String(target.id),
+              reason: 'Kicked from channel',
+              created_by: userId,
+            })
+        }
+        await trx
+          .from('kick_votes')
+          .where('channel_id', channelId)
+          .where('target_user_id', String(target.id))
+          .delete()
       }
+
+      // A kick always removes the member; only a ban keeps them out.
       await trx
         .from('channel_members')
         .where('id', targetMembership.id)
@@ -680,31 +705,20 @@ export default class ChannelsController {
         .where('invitee_id', String(target.id))
         .where('status', 'PENDING')
         .update({ status: 'REVOKED', responded_at: now })
-      await trx
-        .from('kick_votes')
-        .where('channel_id', channelId)
-        .where('target_user_id', String(target.id))
-        .delete()
 
-      return { voteCount: KICK_VOTES_REQUIRED, banned: true }
+      return { voteCount, banned }
     })
 
-    if ('alreadyVoted' in outcome && outcome.alreadyVoted) {
-      return response.conflict({
-        message: `You have already voted to kick @${target.username}`,
-      })
-    }
-
+    this.notifyChannelsChanged([String(target.id)])
     if (outcome.banned) {
-      this.notifyChannelsChanged([String(target.id)])
       return serialize({
-        message: `@${target.username} was permanently removed from the channel`,
-        votes: outcome.voteCount,
+        message: `@${target.username} was permanently banned from the channel`,
+        votes: isOwner ? null : outcome.voteCount,
         banned: true,
       })
     }
     return serialize({
-      message: `Kick vote recorded for @${target.username}`,
+      message: `@${target.username} was kicked from the channel (${outcome.voteCount}/${KICK_VOTES_REQUIRED} votes for a permanent ban)`,
       votes: outcome.voteCount,
       requiredVotes: KICK_VOTES_REQUIRED,
       banned: false,
@@ -750,34 +764,10 @@ export default class ChannelsController {
       .where('channel_id', channelId)
       .where('user_id', userId)
       .first()
-    if (membership?.membership_status === 'KICKED') {
-      return response.forbidden({
-        message: 'You were removed from this channel',
-      })
-    }
 
     await db.transaction(async (trx) => {
-      if (membership && membership.membership_status !== 'ACTIVE') {
-        await trx.from('channel_members').where('id', membership.id).update({
-          membership_status: 'ACTIVE',
-          role: 'MEMBER',
-          joined_at: new Date(),
-          left_at: null,
-        })
-      } else if (!membership) {
-        await trx.insertQuery().table('channel_members').insert({
-          channel_id: channelId,
-          user_id: userId,
-          role: 'MEMBER',
-          membership_status: 'ACTIVE',
-          joined_at: new Date(),
-        })
-      }
-
-      await trx
-        .from('invitations')
-        .where('id', invitation.id)
-        .update({ status: 'ACCEPTED', responded_at: new Date() })
+      await this.activateMembership(trx, channelId, userId, membership)
+      await this.acceptPendingInvitations(trx, channelId, userId)
     })
 
     return serialize({ message: 'Invitation accepted' })
@@ -873,6 +863,11 @@ export default class ChannelsController {
     const channelId = this.getChannelId(params.id, response)
     if (!channelId) return
     const { content } = await request.validateUsing(createMessageValidator)
+    if (user.status === 'OFFLINE') {
+      return response.forbidden({
+        message: 'You are offline. Switch to online to send messages',
+      })
+    }
 
     await this.removeExpiredChannels()
     const channel = await db.from('channels').where('id', channelId).whereNull('deleted_at').first()
@@ -947,17 +942,13 @@ export default class ChannelsController {
     const recipients = await presence.filterReachable(
       members.map((member) => String(member.user_id))
     )
-    ws.emitToUsers(
-      recipients,
-      'message:new',
-      {
-        channelId,
-        channelName: channel.name,
-        workspaceId: channel.workspace_id ? String(channel.workspace_id) : null,
-        mentionedUserIds,
-        message: serializedMessage,
-      }
-    )
+    ws.emitToUsers(recipients, 'message:new', {
+      channelId,
+      channelName: channel.name,
+      workspaceId: channel.workspace_id ? String(channel.workspace_id) : null,
+      mentionedUserIds,
+      message: serializedMessage,
+    })
 
     return response.created(await serialize(serializedMessage))
   }
@@ -981,6 +972,44 @@ export default class ChannelsController {
       workspaceId: channel.workspace_id ? String(channel.workspace_id) : null,
       invited: false,
     }
+  }
+
+  private async activateMembership(
+    trx: TransactionClientContract,
+    channelId: string,
+    userId: string,
+    membership: { id: string | number; membership_status: string } | null | undefined
+  ) {
+    if (membership?.membership_status === 'ACTIVE') return
+    if (membership) {
+      await trx.from('channel_members').where('id', membership.id).update({
+        membership_status: 'ACTIVE',
+        role: 'MEMBER',
+        joined_at: new Date(),
+        left_at: null,
+      })
+      return
+    }
+    await trx.insertQuery().table('channel_members').insert({
+      channel_id: channelId,
+      user_id: userId,
+      role: 'MEMBER',
+      membership_status: 'ACTIVE',
+      joined_at: new Date(),
+    })
+  }
+
+  private async acceptPendingInvitations(
+    trx: TransactionClientContract,
+    channelId: string,
+    userId: string
+  ) {
+    await trx
+      .from('invitations')
+      .where('channel_id', channelId)
+      .where('invitee_id', userId)
+      .where('status', 'PENDING')
+      .update({ status: 'ACCEPTED', responded_at: new Date() })
   }
 
   private notifyChannelsChanged(userIds: string[]) {

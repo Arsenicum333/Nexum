@@ -37,6 +37,10 @@ export const channelsApi = {
     })
   },
 
+  missed(since) {
+    return request(`/channels/missed?since=${encodeURIComponent(since)}`)
+  },
+
   members(channelId) {
     return request(`/channels/${channelId}/members`)
   },

@@ -22,6 +22,7 @@ class Presence {
     ws.emitToUsers(await this.getRelatedUserIds(userId), 'status:changed', {
       userId,
       status,
+      changedAt: new Date().toISOString(),
     })
   }
 

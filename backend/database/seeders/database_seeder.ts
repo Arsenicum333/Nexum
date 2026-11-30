@@ -85,6 +85,9 @@ export default class DatabaseSeeder {
       let channel = await db
         .from('channels')
         .where('name', data.name)
+        .where((query) => {
+          query.where('workspace_id', workspace.id).orWhereNull('workspace_id')
+        })
         .whereNull('deleted_at')
         .first()
       if (!channel) {
