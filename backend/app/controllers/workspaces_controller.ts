@@ -7,11 +7,40 @@ import { addWorkspaceMemberValidator, createWorkspaceValidator } from '#validato
 export default class WorkspacesController {
   async index({ auth, serialize }: HttpContext) {
     const user = auth.getUserOrFail()
+    const userId = String(user.id)
+    // Counters for the workspace rail badges: unread messages from other
+    // people and pending channel invitations
     const workspaces = await db
       .from('workspaces')
       .join('workspace_members', 'workspace_members.workspace_id', 'workspaces.id')
-      .where('workspace_members.user_id', String(user.id))
-      .select('workspaces.id', 'workspaces.name', 'workspaces.owner_id as ownerId')
+      .where('workspace_members.user_id', userId)
+      .select(
+        'workspaces.id',
+        'workspaces.name',
+        'workspaces.owner_id as ownerId',
+        db.raw(
+          `(SELECT COUNT(*) FROM messages
+            JOIN channels ON channels.id = messages.channel_id
+            JOIN channel_members ON channel_members.channel_id = messages.channel_id
+            WHERE channels.workspace_id = workspaces.id
+              AND channels.deleted_at IS NULL
+              AND channel_members.user_id = ?
+              AND channel_members.membership_status = 'ACTIVE'
+              AND messages.deleted_at IS NULL
+              AND messages.author_id <> ?
+              AND messages.id > COALESCE(channel_members.last_read_message_id, 0))::int AS unread_count`,
+          [userId, userId]
+        ),
+        db.raw(
+          `(SELECT COUNT(*) FROM invitations
+            JOIN channels ON channels.id = invitations.channel_id
+            WHERE channels.workspace_id = workspaces.id
+              AND channels.deleted_at IS NULL
+              AND invitations.invitee_id = ?
+              AND invitations.status = 'PENDING')::int AS invitation_count`,
+          [userId]
+        )
+      )
       .orderBy('workspaces.name')
 
     return serialize(
@@ -19,6 +48,8 @@ export default class WorkspacesController {
         id: String(workspace.id),
         name: workspace.name,
         ownerId: String(workspace.ownerId),
+        unreadCount: Number(workspace.unread_count || 0),
+        invitationCount: Number(workspace.invitation_count || 0),
       }))
     )
   }

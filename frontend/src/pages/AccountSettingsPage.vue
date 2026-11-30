@@ -1,9 +1,6 @@
 <template>
   <q-page class="flex fit" :class="isMobile ? 'column' : 'row'">
-    <div
-      v-if="!isMobile"
-      class="settings-sidebar bg-grey-2 column"
-    >
+    <div v-if="!isMobile" class="settings-sidebar bg-grey-2 column">
       <div class="q-pa-md text-weight-bold text-subtitle1 border-bottom">
         Settings
       </div>
@@ -21,10 +18,7 @@
       </q-list>
     </div>
 
-    <div
-      class="col scroll bg-white q-pa-md q-pa-lg-md"
-      style="min-width: 0;"
-    >
+    <div class="col scroll bg-white q-pa-md q-pa-lg-md" style="min-width: 0">
       <div class="settings-content">
         <div class="row items-center q-mb-md">
           <q-btn

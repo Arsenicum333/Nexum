@@ -112,9 +112,7 @@ export const channelsApi = {
     if (before) params.set('before', before)
     if (limit) params.set('limit', String(limit))
     const query = params.toString()
-    return request(
-      `/channels/${channelId}/messages${query ? `?${query}` : ''}`
-    )
+    return request(`/channels/${channelId}/messages${query ? `?${query}` : ''}`)
   },
 
   sendMessage(channelId, content) {

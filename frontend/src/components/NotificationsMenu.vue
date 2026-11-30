@@ -7,7 +7,6 @@
     color="grey-7"
     aria-label="Notifications"
   >
-
     <q-tooltip>Notifications</q-tooltip>
 
     <q-badge v-if="unreadCount" color="negative" floating rounded>
@@ -202,6 +201,7 @@ async function markAllRead() {
       await authApi.markAllNotificationsRead()
       notificationStore.markAllRead()
       chatStore.clearAllUnread()
+      chatStore.clearWorkspaceCounts()
       return true
     }
 
@@ -214,7 +214,10 @@ async function markAllRead() {
     })
     await Promise.all(
       [...latestByChannel].map(async ([channelId, messageId]) => {
-        const lastRead = await chatStore.markChannelReadUpTo(channelId, messageId)
+        const lastRead = await chatStore.markChannelReadUpTo(
+          channelId,
+          messageId
+        )
         notificationStore.markReadUpTo(channelId, lastRead)
       })
     )

@@ -22,12 +22,24 @@
             <q-tooltip>Workspace options</q-tooltip>
             <q-menu anchor="bottom right" self="top right">
               <q-list dense style="min-width: 12.5rem">
-                <q-item clickable v-close-popup @click="openAddWorkspaceMemberDialog">
-                  <q-item-section avatar><q-icon name="person_add" /></q-item-section>
+                <q-item
+                  clickable
+                  v-close-popup
+                  @click="openAddWorkspaceMemberDialog"
+                >
+                  <q-item-section avatar
+                    ><q-icon name="person_add"
+                  /></q-item-section>
                   <q-item-section>Add people</q-item-section>
                 </q-item>
-                <q-item clickable v-close-popup @click="openWorkspaceMembersDialog">
-                  <q-item-section avatar><q-icon name="group" /></q-item-section>
+                <q-item
+                  clickable
+                  v-close-popup
+                  @click="openWorkspaceMembersDialog"
+                >
+                  <q-item-section avatar
+                    ><q-icon name="group"
+                  /></q-item-section>
                   <q-item-section>Members</q-item-section>
                 </q-item>
                 <q-separator />
@@ -40,13 +52,22 @@
                   <q-item-section avatar>
                     <q-icon name="delete" color="negative" />
                   </q-item-section>
-                  <q-item-section class="text-negative">Delete workspace</q-item-section>
+                  <q-item-section class="text-negative"
+                    >Delete workspace</q-item-section
+                  >
                 </q-item>
-                <q-item v-else clickable v-close-popup @click="confirmLeaveWorkspace">
+                <q-item
+                  v-else
+                  clickable
+                  v-close-popup
+                  @click="confirmLeaveWorkspace"
+                >
                   <q-item-section avatar>
                     <q-icon name="logout" color="negative" />
                   </q-item-section>
-                  <q-item-section class="text-negative">Leave workspace</q-item-section>
+                  <q-item-section class="text-negative"
+                    >Leave workspace</q-item-section
+                  >
                 </q-item>
               </q-list>
             </q-menu>
@@ -273,14 +294,13 @@
               >
                 {{ authorName(msg)[0] }}
               </q-avatar>
-              <span class="text-weight-bold q-mr-sm">{{ authorName(msg) }}</span>
+              <span class="text-weight-bold q-mr-sm">{{
+                authorName(msg)
+              }}</span>
               <span class="text-caption text-grey-6">{{ msg.time }}</span>
             </div>
             <div class="q-pl-xl text-body2 text-grey-9">
-              <template
-                v-for="(part, index) in messageParts(msg)"
-                :key="index"
-              >
+              <template v-for="(part, index) in messageParts(msg)" :key="index">
                 <span
                   v-if="part.mention"
                   class="q-px-xs rounded-borders text-weight-bold"
@@ -384,7 +404,8 @@
           <div>
             <div class="text-h6">Workspace members</div>
             <div class="text-caption text-grey-6">
-              {{ workspaceMembers.length }} members in {{ currentWorkspaceName }}
+              {{ workspaceMembers.length }} members in
+              {{ currentWorkspaceName }}
             </div>
           </div>
           <q-btn v-close-popup flat round dense icon="close" />
@@ -402,8 +423,14 @@
             </q-item-section>
             <q-item-section side>
               <div class="row items-center no-wrap q-gutter-xs">
-                <q-badge v-if="member.role === 'OWNER'" color="primary" label="owner" />
-                <span v-else class="text-caption text-grey-6">{{ member.status }}</span>
+                <q-badge
+                  v-if="member.role === 'OWNER'"
+                  color="primary"
+                  label="owner"
+                />
+                <span v-else class="text-caption text-grey-6">{{
+                  member.status
+                }}</span>
                 <q-btn
                   v-if="chatStore.isWorkspaceOwner && member.role !== 'OWNER'"
                   flat
@@ -497,10 +524,7 @@
           </q-item>
           <q-item v-for="member in members" :key="member.id">
             <q-item-section avatar>
-              <q-avatar
-                :color="statusColor(member.status)"
-                text-color="white"
-              >
+              <q-avatar :color="statusColor(member.status)" text-color="white">
                 {{ member.name[0]?.toUpperCase() }}
               </q-avatar>
             </q-item-section>
@@ -510,7 +534,10 @@
             </q-item-section>
             <q-item-section side>
               <q-badge
-                v-if="member.role === 'OWNER' || member.id === currentChannel?.ownerId"
+                v-if="
+                  member.role === 'OWNER' ||
+                  member.id === currentChannel?.ownerId
+                "
                 color="primary"
                 label="owner"
               />
@@ -572,7 +599,9 @@ const currentWorkspaceName = computed(
     )?.name || 'Nexum'
 )
 const previewUserId = ref('')
-const typingUsers = computed(() => chatStore.typingUsers(chatStore.activeChannel))
+const typingUsers = computed(() =>
+  chatStore.typingUsers(chatStore.activeChannel)
+)
 const previewedTyper = computed(() =>
   typingUsers.value.find(typer => typer.userId === previewUserId.value)
 )
@@ -631,12 +660,7 @@ async function scrollToBottom() {
 
 async function loadMore() {
   const channelId = chatStore.activeChannel
-  if (
-    !channelId ||
-    loadingMore.value ||
-    loadingInitial.value ||
-    !hasMore.value
-  )
+  if (!channelId || loadingMore.value || loadingInitial.value || !hasMore.value)
     return
 
   loadingMore.value = true
@@ -824,7 +848,9 @@ function messageParts(msg) {
 function isMentioned(msg) {
   return (
     msg.author !== 'me' &&
-    (msg.mentions || []).some(mention => mention.userId === String(userStore.id))
+    (msg.mentions || []).some(
+      mention => mention.userId === String(userStore.id)
+    )
   )
 }
 

@@ -521,6 +521,16 @@ export default class ChannelsController {
     }
 
     this.notifyChannelsChanged([String(invitee.id)])
+    const workspace = channel.workspace_id
+      ? await db.from('workspaces').where('id', channel.workspace_id).first()
+      : null
+    ws.emitToUsers([String(invitee.id)], 'invitation:new', {
+      channelId,
+      channelName: channel.name,
+      workspaceId: workspace ? String(workspace.id) : null,
+      workspaceName: workspace?.name ?? null,
+      inviter: user.username,
+    })
     return response.created(
       await serialize({
         invitationId: String(invitation.id),

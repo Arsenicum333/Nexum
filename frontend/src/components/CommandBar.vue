@@ -238,7 +238,8 @@ function stopTyping() {
 
 function updateTyping() {
   const channelId = draftChannelId.value
-  const text = channelId && userStore.status !== 'offline' ? draftText(command.value) : ''
+  const text =
+    channelId && userStore.status !== 'offline' ? draftText(command.value) : ''
 
   if (typingChannelId && typingChannelId !== channelId) stopTyping()
   if (!channelId) return

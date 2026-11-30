@@ -7,28 +7,28 @@ const seedUsers = [
     lastName: 'User',
     username: 'demo',
     email: 'demo@example.com',
-    password: 'password123'
+    password: 'password123',
   },
   {
     firstName: 'Alex',
     lastName: 'Morgan',
     username: 'alex',
     email: 'alex@example.com',
-    password: 'password123'
+    password: 'password123',
   },
   {
     firstName: 'Mariya',
     lastName: 'Stone',
     username: 'mariya',
     email: 'mariya@example.com',
-    password: 'password123'
-  }
+    password: 'password123',
+  },
 ]
 
 const seedChannels = [
   { name: 'general', type: 'PUBLIC' as const },
   { name: 'random', type: 'PUBLIC' as const },
-  { name: 'developers', type: 'PRIVATE' as const }
+  { name: 'developers', type: 'PRIVATE' as const },
 ]
 
 export default class DatabaseSeeder {
@@ -43,7 +43,7 @@ export default class DatabaseSeeder {
           displayName: `${data.firstName} ${data.lastName}`,
           username: data.username,
           email: data.email,
-          passwordHash: data.password
+          passwordHash: data.password,
         })
       }
       users.set(data.username, user)
@@ -70,16 +70,13 @@ export default class DatabaseSeeder {
         .insert({
           workspace_id: workspace.id,
           user_id: user.id,
-          role: String(user.id) === String(owner.id) ? 'OWNER' : 'MEMBER'
+          role: String(user.id) === String(owner.id) ? 'OWNER' : 'MEMBER',
         })
         .onConflict(['workspace_id', 'user_id'])
         .ignore()
     }
 
-    await db
-      .from('channels')
-      .whereNull('workspace_id')
-      .update({ workspace_id: workspace.id })
+    await db.from('channels').whereNull('workspace_id').update({ workspace_id: workspace.id })
 
     for (const data of seedChannels) {
       let channel = await db
@@ -99,20 +96,16 @@ export default class DatabaseSeeder {
             channel_type: data.type,
             workspace_id: workspace.id,
             owner_id: owner.id,
-            last_activity_at: new Date()
+            last_activity_at: new Date(),
           })
           .returning(['id', 'name'])
         channel = createdChannel
       } else if (!channel.workspace_id) {
-        await db
-          .from('channels')
-          .where('id', channel.id)
-          .update({ workspace_id: workspace.id })
+        await db.from('channels').where('id', channel.id).update({ workspace_id: workspace.id })
         channel.workspace_id = workspace.id
       }
 
-      const members =
-        data.name === 'developers' ? [owner, mariya] : [owner, alex, mariya]
+      const members = data.name === 'developers' ? [owner, mariya] : [owner, alex, mariya]
       for (const user of members) {
         await db
           .insertQuery()
@@ -122,7 +115,7 @@ export default class DatabaseSeeder {
             user_id: user.id,
             role: String(user.id) === String(owner.id) ? 'OWNER' : 'MEMBER',
             membership_status: 'ACTIVE',
-            joined_at: new Date()
+            joined_at: new Date(),
           })
           .onConflict(['channel_id', 'user_id'])
           .merge({ membership_status: 'ACTIVE', left_at: null })
@@ -134,20 +127,20 @@ export default class DatabaseSeeder {
               { author: owner, content: 'Welcome to Nexum! @alex say hello.' },
               {
                 author: alex,
-                content: 'Hi everyone, the database seed is working.'
+                content: 'Hi everyone, the database seed is working.',
               },
               {
                 author: mariya,
-                content: 'The channel is ready for development.'
-              }
+                content: 'The channel is ready for development.',
+              },
             ]
           : data.name === 'random'
             ? [{ author: alex, content: 'Random thoughts belong here.' }]
             : [
                 {
                   author: mariya,
-                  content: 'Private developer channel is ready.'
-                }
+                  content: 'Private developer channel is ready.',
+                },
               ]
 
       for (const message of messages) {
@@ -166,7 +159,7 @@ export default class DatabaseSeeder {
             channel_id: channel.id,
             author_id: message.author.id,
             content: message.content,
-            created_at: new Date()
+            created_at: new Date(),
           })
           .returning(['id'])
 
@@ -179,7 +172,7 @@ export default class DatabaseSeeder {
               .table('message_mentions')
               .insert({
                 message_id: createdMessage.id,
-                mentioned_user_id: mentionedUser.id
+                mentioned_user_id: mentionedUser.id,
               })
               .onConflict(['message_id', 'mentioned_user_id'])
               .ignore()

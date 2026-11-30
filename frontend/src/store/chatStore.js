@@ -69,6 +69,34 @@ export const chatStore = reactive({
     return this.workspaces
   },
 
+  // Refetches the workspace list together with its unread/invitation counters
+  async refreshWorkspaceCounts() {
+    if (!this.workspaces.length) return
+    await this.loadWorkspaces()
+  },
+
+  clearWorkspaceCounts() {
+    this.workspaces.forEach(workspace => {
+      workspace.unreadCount = 0
+    })
+  },
+
+  // Badge for the workspace rail; the open workspace shows its state in the
+  // channel list instead
+  workspaceBadge(workspace) {
+    if (workspace.id === this.activeWorkspaceId) return null
+    if (workspace.invitationCount) {
+      return { label: '!', color: 'orange-10' }
+    }
+    if (workspace.unreadCount) {
+      return {
+        label: workspace.unreadCount > 99 ? '99+' : workspace.unreadCount,
+        color: 'negative'
+      }
+    }
+    return null
+  },
+
   workspacePath(channelName) {
     if (!this.activeWorkspaceId) return '/welcome'
     const targetChannel =
@@ -290,7 +318,11 @@ export const chatStore = reactive({
     return Object.values(this.typing[channelId] || {})
   },
 
-  receiveMessage({ channelId, message }) {
+  // `onScreen`: the chat page of this channel is open in a visible tab
+  receiveMessage(
+    { channelId, workspaceId, message },
+    { onScreen = false } = {}
+  ) {
     this.clearTyping(channelId, message.authorId)
     const isMine = String(message.authorId) === String(userStore.id)
     const received = {
@@ -298,8 +330,12 @@ export const chatStore = reactive({
       author: isMine ? 'me' : message.author
     }
 
-    if (!isMine && channelId !== this.activeChannel) {
+    if (!isMine && !onScreen) {
       this.unreadCounts[channelId] = (this.unreadCounts[channelId] || 0) + 1
+    }
+    if (!isMine && workspaceId && workspaceId !== this.activeWorkspaceId) {
+      const workspace = this.workspaces.find(item => item.id === workspaceId)
+      if (workspace) workspace.unreadCount = (workspace.unreadCount || 0) + 1
     }
 
     const buffer = this.channelLoading[channelId]

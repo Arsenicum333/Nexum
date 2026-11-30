@@ -52,6 +52,18 @@
               class="rounded-borders text-weight-bold"
             >
               {{ workspace.name[0].toUpperCase() }}
+              <q-badge
+                v-if="chatStore.workspaceBadge(workspace)"
+                floating
+                rounded
+                :color="chatStore.workspaceBadge(workspace).color"
+                :label="chatStore.workspaceBadge(workspace).label"
+                :aria-label="
+                  workspace.invitationCount
+                    ? 'Pending channel invitation'
+                    : `${workspace.unreadCount} unread messages`
+                "
+              />
             </q-avatar>
 
             <q-tooltip
@@ -272,12 +284,22 @@ async function endSession() {
   }
 }
 
+// The chat page of this channel is open in a visible tab. Other pages (e.g.
+// account settings) keep a channel active without showing it.
+function isOnScreen(channelId) {
+  return (
+    $q.appVisible &&
+    route.path.includes('/chat/') &&
+    String(channelId) === chatStore.activeChannel
+  )
+}
+
 function notifyAboutMessage(payload) {
   const notification = notificationStore.fromMessage(payload)
   if (!notification) return
 
   const appVisible = $q.appVisible
-  if (appVisible && notification.channelId === chatStore.activeChannel) return
+  if (isOnScreen(notification.channelId)) return
 
   notificationStore.add(notification)
   if (appVisible || userStore.status === 'dnd') return
@@ -314,10 +336,24 @@ async function connectSocket() {
     socketService.connect({
       events: {
         'message:new': payload => {
-          chatStore.receiveMessage(payload)
+          chatStore.receiveMessage(payload, {
+            onScreen: isOnScreen(payload.channelId)
+          })
           notifyAboutMessage(payload)
         },
-        'channels:changed': () => chatStore.channelsRevision++,
+        'channels:changed': () => {
+          chatStore.channelsRevision++
+          chatStore.refreshWorkspaceCounts().catch(() => {})
+        },
+        'invitation:new': ({ channelName, workspaceName, inviter }) => {
+          $q.notify({
+            type: 'info',
+            icon: 'mail',
+            message: `@${inviter} invited you to #${channelName}${
+              workspaceName ? ` in ${workspaceName}` : ''
+            }`
+          })
+        },
         'workspaces:changed': refreshWorkspaces,
         'workspace-members:changed': ({ workspaceId }) => {
           chatStore.refreshWorkspaceMembers(workspaceId).catch(() => {})
@@ -328,9 +364,16 @@ async function connectSocket() {
         'channel:read': ({ channelId, lastReadMessageId, unreadCount }) => {
           chatStore.setUnread(String(channelId), unreadCount)
           notificationStore.markReadUpTo(channelId, lastReadMessageId)
+          // Read in another workspace (another tab): its rail badge changed
+          const inOpenWorkspace = chatStore.textChannels.some(
+            channel => channel.id === String(channelId)
+          )
+          if (!inOpenWorkspace)
+            chatStore.refreshWorkspaceCounts().catch(() => {})
         },
         'channels:read-all': () => {
           chatStore.clearAllUnread()
+          chatStore.clearWorkspaceCounts()
           notificationStore.markAllRead()
         },
         'user:updated': payload => {
@@ -383,10 +426,17 @@ const activeLastMessageId = computed(() => {
 
 // Whatever is on screen in a visible tab counts as read
 watch(
-  () => [chatStore.activeChannel, $q.appVisible, activeLastMessageId.value],
-  ([channelId, appVisible]) => {
+  () => [
+    chatStore.activeChannel,
+    $q.appVisible,
+    activeLastMessageId.value,
+    route.path
+  ],
+  ([channelId]) => {
     clearTimeout(markReadTimer)
-    if (!channelId || !appVisible || !userStore.authenticated) return
+    if (!channelId || !isOnScreen(channelId) || !userStore.authenticated) {
+      return
+    }
     notificationStore.markChannelRead(channelId)
     markReadTimer = setTimeout(() => {
       chatStore.markChannelRead(channelId).catch(() => {})
