@@ -147,6 +147,7 @@ import { notificationStore } from '@/store/notificationStore'
 import { authApi } from '@/services/authApi'
 import { notifier } from '@/services/notifier'
 import { socketService } from '@/services/socket'
+import { resetSession } from '@/services/session'
 
 const router = useRouter()
 const $q = useQuasar()
@@ -221,14 +222,53 @@ async function reloadActiveChannel() {
 
 async function refreshWorkspaces() {
   try {
-    const hadWorkspaces = chatStore.workspaces.length > 0
+    const previousIds = new Set(chatStore.workspaces.map(item => item.id))
+    const previousActive = chatStore.activeWorkspaceId
     await chatStore.loadWorkspaces()
-    if (!hadWorkspaces && chatStore.workspaces.length) {
-      $q.notify({ type: 'positive', message: 'You were added to a workspace' })
-      if (route.path === '/welcome') await router.push(chatStore.workspacePath())
+    const currentIds = new Set(chatStore.workspaces.map(item => item.id))
+
+    const added = chatStore.workspaces.filter(item => !previousIds.has(item.id))
+    if (added.length) {
+      $q.notify({
+        type: 'positive',
+        message: `You were added to ${added.map(item => item.name).join(', ')}`
+      })
+      if (route.path === '/welcome') {
+        await router.push(chatStore.workspacePath())
+      }
+    }
+
+    if (previousActive && !currentIds.has(previousActive)) {
+      $q.notify({
+        type: 'warning',
+        message: 'You no longer have access to that workspace'
+      })
+      await chatStore.forgetWorkspace(previousActive)
+      await router.push(chatStore.workspacePath())
     }
   } catch (error) {
     $q.notify({ type: 'negative', message: error.message })
+  }
+}
+
+async function loadNotificationFeed() {
+  try {
+    await notificationStore.load()
+  } catch (error) {
+    $q.notify({ type: 'negative', message: error.message })
+  }
+}
+
+async function endSession() {
+  try {
+    await authApi.profile()
+    // The session is still valid (e.g. the server restarted): reconnect
+    socketService.reconnect()
+  } catch (error) {
+    if (error.status !== 401) return
+    resetSession()
+    $q.notify({ type: 'warning', message: 'Your session has ended' })
+    await router.push('/auth/login')
   }
 }
 
@@ -272,26 +312,50 @@ async function connectSocket() {
   try {
     if (!userStore.id) userStore.update(await authApi.profile())
     socketService.connect({
-      onMessage: payload => {
-        chatStore.receiveMessage(payload)
-        notifyAboutMessage(payload)
-      },
-      onChannelsChanged: () => chatStore.channelsRevision++,
-      onWorkspacesChanged: refreshWorkspaces,
-      onTyping: payload => chatStore.receiveTyping(payload),
-      onStatusChanged: ({ userId, status, changedAt }) => {
-        chatStore.updateMemberStatus(userId, status)
-        if (String(userId) === String(userStore.id)) {
-          if (status === 'OFFLINE' && !chatStore.offlineSince) {
-            chatStore.offlineSince = changedAt || new Date().toISOString()
+      events: {
+        'message:new': payload => {
+          chatStore.receiveMessage(payload)
+          notifyAboutMessage(payload)
+        },
+        'channels:changed': () => chatStore.channelsRevision++,
+        'workspaces:changed': refreshWorkspaces,
+        'workspace-members:changed': ({ workspaceId }) => {
+          chatStore.refreshWorkspaceMembers(workspaceId).catch(() => {})
+        },
+        'members:changed': ({ channelId }) => {
+          chatStore.refreshMembers(String(channelId)).catch(() => {})
+        },
+        'channel:read': ({ channelId }) => {
+          chatStore.clearUnread(String(channelId))
+          notificationStore.markChannelRead(channelId)
+        },
+        'channels:read-all': () => {
+          chatStore.clearAllUnread()
+          notificationStore.markAllRead()
+        },
+        'user:updated': payload => {
+          chatStore.updateUser(payload)
+          if (String(payload.userId) === String(userStore.id)) {
+            userStore.update({
+              username: payload.username,
+              displayName: payload.displayName
+            })
           }
-          userStore.status = status.toLowerCase()
+        },
+        typing: payload => chatStore.receiveTyping(payload),
+        'status:changed': ({ userId, status }) => {
+          chatStore.updateMemberStatus(userId, status)
+          if (String(userId) === String(userStore.id)) {
+            userStore.status = status.toLowerCase()
+          }
         }
       },
       onReconnect: () => {
         chatStore.resetTyping()
         reloadActiveChannel()
-      }
+        loadNotificationFeed()
+      },
+      onServerDisconnect: endSession
     })
   } catch (error) {
     $q.notify({ type: 'negative', message: error.message })
@@ -302,17 +366,31 @@ watch(
   () => userStore.status,
   (status, previous) => {
     if (previous !== 'offline' || status === 'offline') return
+    // Back online: channel list (with unread counts from the server), the
+    // open channel and the notification list catch up on what was missed
     reloadActiveChannel()
-    chatStore.catchUpAfterOffline().catch(error => {
-      $q.notify({ type: 'negative', message: error.message })
-    })
+    loadNotificationFeed()
   }
 )
 
+const MARK_READ_DELAY_MS = 500
+let markReadTimer = null
+
+const activeLastMessageId = computed(() => {
+  const messages = chatStore.channelMessages[chatStore.activeChannel] || []
+  return messages[messages.length - 1]?.id
+})
+
+// Whatever is on screen in a visible tab counts as read
 watch(
-  () => [chatStore.activeChannel, $q.appVisible],
+  () => [chatStore.activeChannel, $q.appVisible, activeLastMessageId.value],
   ([channelId, appVisible]) => {
-    if (channelId && appVisible) notificationStore.markChannelRead(channelId)
+    clearTimeout(markReadTimer)
+    if (!channelId || !appVisible || !userStore.authenticated) return
+    notificationStore.markChannelRead(channelId)
+    markReadTimer = setTimeout(() => {
+      chatStore.markChannelRead(channelId).catch(() => {})
+    }, MARK_READ_DELAY_MS)
   },
   { immediate: true }
 )
@@ -323,11 +401,13 @@ onMounted(() => {
   })
   connectSocket()
   loadNotificationSettings()
+  loadNotificationFeed()
   window.addEventListener('pointerdown', requestNotificationPermission)
   window.addEventListener('keydown', requestNotificationPermission)
 })
 
 onUnmounted(() => {
+  clearTimeout(markReadTimer)
   socketService.disconnect()
   chatStore.resetTyping()
   notificationStore.clear()

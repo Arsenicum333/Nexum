@@ -79,6 +79,14 @@ export const authApi = {
     return request('/account/notifications')
   },
 
+  async notificationFeed() {
+    return request('/account/notifications/feed')
+  },
+
+  async markAllNotificationsRead() {
+    return request('/account/notifications/read', { method: 'POST' })
+  },
+
   async updateNotificationSettings(mode) {
     return request('/account/notifications', {
       method: 'PATCH',

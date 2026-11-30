@@ -76,7 +76,15 @@ export default class ChannelsController {
         'channels.name',
         'channels.channel_type',
         'channels.owner_id',
-        'channels.workspace_id'
+        'channels.workspace_id',
+        db.raw(
+          `(SELECT COUNT(*) FROM messages
+            WHERE messages.channel_id = channels.id
+              AND messages.deleted_at IS NULL
+              AND messages.author_id <> ?
+              AND messages.id > COALESCE(channel_members.last_read_message_id, 0))::int AS unread_count`,
+          [userId]
+        )
       )
 
     const invitations = await db
@@ -97,7 +105,10 @@ export default class ChannelsController {
 
     const channels = new Map<string, Record<string, unknown>>()
     for (const channel of memberships) {
-      channels.set(String(channel.id), this.serializeChannel(channel, userId))
+      channels.set(String(channel.id), {
+        ...this.serializeChannel(channel, userId),
+        unreadCount: Number(channel.unread_count || 0),
+      })
     }
     for (const channel of invitations) {
       const id = String(channel.id)
@@ -113,33 +124,39 @@ export default class ChannelsController {
     return serialize([...channels.values()])
   }
 
-  async missed({ auth, request, response, serialize }: HttpContext) {
+  async markRead({ auth, params, request, response, serialize }: HttpContext) {
     const user = auth.getUserOrFail()
-    const since = new Date(String(request.input('since') ?? ''))
-    if (Number.isNaN(since.getTime())) {
-      return response.badRequest({ message: 'A valid "since" timestamp is required' })
+    const userId = String(user.id)
+    const channelId = this.getChannelId(params.id, response)
+    if (!channelId) return
+    const requested = this.getMessageCursor(request.input('messageId'), response)
+    if (requested === null) return
+
+    const membership = await db
+      .from('channel_members')
+      .where('channel_id', channelId)
+      .where('user_id', userId)
+      .where('membership_status', 'ACTIVE')
+      .first()
+    if (!membership) {
+      return response.forbidden({ message: 'You are not a member of this channel' })
     }
 
-    const rows = await db
-      .from('messages')
-      .join('channel_members', 'channel_members.channel_id', 'messages.channel_id')
-      .join('channels', 'channels.id', 'messages.channel_id')
-      .where('channel_members.user_id', String(user.id))
-      .where('channel_members.membership_status', 'ACTIVE')
-      .whereNull('channels.deleted_at')
-      .whereNull('messages.deleted_at')
-      .whereNot('messages.author_id', String(user.id))
-      .where('messages.created_at', '>', since)
-      .groupBy('messages.channel_id')
-      .select('messages.channel_id')
-      .count('* as total')
+    const latest = await db.from('messages').where('channel_id', channelId).max('id as id').first()
+    let target = latest?.id ? String(latest.id) : null
+    if (target && requested && BigInt(requested) < BigInt(target)) target = requested
+    if (!target) return serialize({ lastReadMessageId: null })
 
-    return serialize(
-      rows.map((row) => ({
-        channelId: String(row.channel_id),
-        count: Number(row.total),
-      }))
-    )
+    await db
+      .from('channel_members')
+      .where('id', membership.id)
+      .where((query) => {
+        query.whereNull('last_read_message_id').orWhere('last_read_message_id', '<', target)
+      })
+      .update({ last_read_message_id: target })
+
+    ws.emitToUsers([userId], 'channel:read', { channelId, lastReadMessageId: target })
+    return serialize({ lastReadMessageId: target })
   }
 
   async store({ auth, request, response, serialize }: HttpContext) {
@@ -286,6 +303,7 @@ export default class ChannelsController {
       await this.activateMembership(trx, String(channel.id), userId, membership)
       await this.acceptPendingInvitations(trx, String(channel.id), userId)
     })
+    await this.notifyMembersChanged(String(channel.id))
 
     channel = await db
       .from('channels')
@@ -335,6 +353,7 @@ export default class ChannelsController {
       })
     }
 
+    await this.notifyMembersChanged(channelId)
     return serialize({ message: 'You left the channel' })
   }
 
@@ -437,31 +456,8 @@ export default class ChannelsController {
 
       await db.transaction(async (trx) => {
         await trx.from('channel_bans').where('id', activeBan.id).update({ revoked_at: new Date() })
-        if (existingMembership) {
-          await trx.from('channel_members').where('id', existingMembership.id).update({
-            membership_status: 'ACTIVE',
-            role: 'MEMBER',
-            joined_at: new Date(),
-            left_at: null,
-          })
-        } else {
-          await trx
-            .insertQuery()
-            .table('channel_members')
-            .insert({
-              channel_id: channelId,
-              user_id: String(invitee.id),
-              role: 'MEMBER',
-              membership_status: 'ACTIVE',
-              joined_at: new Date(),
-            })
-        }
-        await trx
-          .from('invitations')
-          .where('channel_id', channelId)
-          .where('invitee_id', String(invitee.id))
-          .where('status', 'PENDING')
-          .update({ status: 'ACCEPTED', responded_at: new Date() })
+        await this.activateMembership(trx, channelId, String(invitee.id), existingMembership)
+        await this.acceptPendingInvitations(trx, channelId, String(invitee.id))
         await trx
           .from('kick_votes')
           .where('channel_id', channelId)
@@ -470,6 +466,7 @@ export default class ChannelsController {
       })
 
       this.notifyChannelsChanged([String(invitee.id)])
+      await this.notifyMembersChanged(channelId)
       return serialize({
         message: `Access restored for @${invitee.username}`,
         username: invitee.username,
@@ -572,6 +569,7 @@ export default class ChannelsController {
     })
 
     this.notifyChannelsChanged([String(target.id)])
+    if (membership) await this.notifyMembersChanged(channelId)
     return serialize({ message: `Access revoked for @${target.username}` })
   }
 
@@ -689,7 +687,7 @@ export default class ChannelsController {
           .delete()
       }
 
-      // A kick always removes the member; only a ban keeps them out.
+      // A kick always removes the member; only a ban keeps them out
       await trx
         .from('channel_members')
         .where('id', targetMembership.id)
@@ -710,6 +708,7 @@ export default class ChannelsController {
     })
 
     this.notifyChannelsChanged([String(target.id)])
+    await this.notifyMembersChanged(channelId)
     if (outcome.banned) {
       return serialize({
         message: `@${target.username} was permanently banned from the channel`,
@@ -770,6 +769,7 @@ export default class ChannelsController {
       await this.acceptPendingInvitations(trx, channelId, userId)
     })
 
+    await this.notifyMembersChanged(channelId)
     return serialize({ message: 'Invitation accepted' })
   }
 
@@ -844,6 +844,7 @@ export default class ChannelsController {
 
     const hasMore = rows.length > limit
     const page = rows.slice(0, limit).reverse()
+    const mentions = await this.getMentions(page.map((message) => String(message.id)))
 
     return serialize({
       messages: page.map((message) => ({
@@ -852,6 +853,7 @@ export default class ChannelsController {
         time: new Date(message.created_at).toISOString(),
         author: String(message.author_id) === userId ? 'me' : message.display_name,
         authorId: String(message.author_id),
+        mentions: mentions.get(String(message.id)) || [],
       })),
       hasMore,
     })
@@ -886,7 +888,7 @@ export default class ChannelsController {
     }
 
     const now = new Date()
-    const { message, mentionedUserIds } = await db.transaction(async (trx) => {
+    const { message, mentionedUserIds, mentions } = await db.transaction(async (trx) => {
       const [createdMessage] = await trx
         .insertQuery()
         .table('messages')
@@ -898,12 +900,12 @@ export default class ChannelsController {
           [...content.matchAll(/@([a-zA-Z0-9_]+)/g)].map(([, username]) => username.toLowerCase())
         ),
       ]
-      let mentionedUsers: { id: string | number }[] = []
+      let mentionedUsers: { id: string | number; username: string }[] = []
       if (usernames.length) {
         mentionedUsers = await trx
           .from('users')
           .whereRaw('LOWER(username) = ANY(?)', [usernames])
-          .select('id')
+          .select('id', 'username')
 
         if (mentionedUsers.length) {
           await trx
@@ -913,16 +915,26 @@ export default class ChannelsController {
               mentionedUsers.map((mentionedUser) => ({
                 message_id: createdMessage.id,
                 mentioned_user_id: mentionedUser.id,
+                mentioned_as: mentionedUser.username.toLowerCase(),
               }))
             )
         }
       }
 
       await trx.from('channels').where('id', channelId).update({ last_activity_at: now })
+      // Your own message is never unread for you
+      await trx
+        .from('channel_members')
+        .where('id', membership.id)
+        .update({ last_read_message_id: createdMessage.id })
 
       return {
         message: createdMessage,
         mentionedUserIds: mentionedUsers.map((mentionedUser) => String(mentionedUser.id)),
+        mentions: mentionedUsers.map((mentionedUser) => ({
+          userId: String(mentionedUser.id),
+          as: mentionedUser.username.toLowerCase(),
+        })),
       }
     })
 
@@ -932,6 +944,7 @@ export default class ChannelsController {
       time: new Date(message.created_at).toISOString(),
       author: user.displayName,
       authorId: userId,
+      mentions,
     }
 
     const members = await db
@@ -981,12 +994,17 @@ export default class ChannelsController {
     membership: { id: string | number; membership_status: string } | null | undefined
   ) {
     if (membership?.membership_status === 'ACTIVE') return
+    // Messages sent before joining are not unread for the new member
+    const latest = await trx.from('messages').where('channel_id', channelId).max('id as id').first()
+    const lastReadMessageId = latest?.id ?? null
+
     if (membership) {
       await trx.from('channel_members').where('id', membership.id).update({
         membership_status: 'ACTIVE',
         role: 'MEMBER',
         joined_at: new Date(),
         left_at: null,
+        last_read_message_id: lastReadMessageId,
       })
       return
     }
@@ -996,6 +1014,7 @@ export default class ChannelsController {
       role: 'MEMBER',
       membership_status: 'ACTIVE',
       joined_at: new Date(),
+      last_read_message_id: lastReadMessageId,
     })
   }
 
@@ -1010,6 +1029,44 @@ export default class ChannelsController {
       .where('invitee_id', userId)
       .where('status', 'PENDING')
       .update({ status: 'ACCEPTED', responded_at: new Date() })
+  }
+
+  private async getMentions(messageIds: string[]) {
+    const byMessage = new Map<string, { userId: string; as: string }[]>()
+    if (!messageIds.length) return byMessage
+    const rows = await db
+      .from('message_mentions')
+      .join('users', 'users.id', 'message_mentions.mentioned_user_id')
+      .whereIn('message_mentions.message_id', messageIds)
+      .select(
+        'message_mentions.message_id',
+        'message_mentions.mentioned_user_id',
+        'message_mentions.mentioned_as',
+        'users.username'
+      )
+    for (const row of rows) {
+      const key = String(row.message_id)
+      const list = byMessage.get(key) || []
+      list.push({
+        userId: String(row.mentioned_user_id),
+        as: String(row.mentioned_as || row.username).toLowerCase(),
+      })
+      byMessage.set(key, list)
+    }
+    return byMessage
+  }
+
+  private async notifyMembersChanged(channelId: string) {
+    const members = await db
+      .from('channel_members')
+      .where('channel_id', channelId)
+      .where('membership_status', 'ACTIVE')
+      .select('user_id')
+    ws.emitToUsers(
+      members.map((member) => String(member.user_id)),
+      'members:changed',
+      { channelId }
+    )
   }
 
   private notifyChannelsChanged(userIds: string[]) {

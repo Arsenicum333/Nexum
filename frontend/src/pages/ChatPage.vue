@@ -14,13 +14,42 @@
             flat
             round
             dense
-            icon="person_add"
+            icon="expand_more"
             size="sm"
             color="grey-7"
-            aria-label="Add people to workspace"
-            @click="openAddWorkspaceMemberDialog"
+            aria-label="Workspace options"
           >
-            <q-tooltip>Add people to workspace</q-tooltip>
+            <q-tooltip>Workspace options</q-tooltip>
+            <q-menu anchor="bottom right" self="top right">
+              <q-list dense style="min-width: 12.5rem">
+                <q-item clickable v-close-popup @click="openAddWorkspaceMemberDialog">
+                  <q-item-section avatar><q-icon name="person_add" /></q-item-section>
+                  <q-item-section>Add people</q-item-section>
+                </q-item>
+                <q-item clickable v-close-popup @click="openWorkspaceMembersDialog">
+                  <q-item-section avatar><q-icon name="group" /></q-item-section>
+                  <q-item-section>Members</q-item-section>
+                </q-item>
+                <q-separator />
+                <q-item
+                  v-if="chatStore.isWorkspaceOwner"
+                  clickable
+                  v-close-popup
+                  @click="confirmDeleteWorkspace"
+                >
+                  <q-item-section avatar>
+                    <q-icon name="delete" color="negative" />
+                  </q-item-section>
+                  <q-item-section class="text-negative">Delete workspace</q-item-section>
+                </q-item>
+                <q-item v-else clickable v-close-popup @click="confirmLeaveWorkspace">
+                  <q-item-section avatar>
+                    <q-icon name="logout" color="negative" />
+                  </q-item-section>
+                  <q-item-section class="text-negative">Leave workspace</q-item-section>
+                </q-item>
+              </q-list>
+            </q-menu>
           </q-btn>
           <q-btn
             v-if="isMobile"
@@ -249,7 +278,7 @@
             </div>
             <div class="q-pl-xl text-body2 text-grey-9">
               <template
-                v-for="(part, index) in messageParts(msg.text)"
+                v-for="(part, index) in messageParts(msg)"
                 :key="index"
               >
                 <span
@@ -349,6 +378,52 @@
       </q-card>
     </q-dialog>
 
+    <q-dialog v-model="workspaceMembersDialog">
+      <q-card class="chat-dialog members-dialog">
+        <q-card-section class="row items-center justify-between">
+          <div>
+            <div class="text-h6">Workspace members</div>
+            <div class="text-caption text-grey-6">
+              {{ workspaceMembers.length }} members in {{ currentWorkspaceName }}
+            </div>
+          </div>
+          <q-btn v-close-popup flat round dense icon="close" />
+        </q-card-section>
+        <q-list separator>
+          <q-item v-for="member in workspaceMembers" :key="member.id">
+            <q-item-section avatar>
+              <q-avatar :color="statusColor(member.status)" text-color="white">
+                {{ member.name[0]?.toUpperCase() }}
+              </q-avatar>
+            </q-item-section>
+            <q-item-section>
+              <q-item-label>{{ member.name }}</q-item-label>
+              <q-item-label caption>@{{ member.username }}</q-item-label>
+            </q-item-section>
+            <q-item-section side>
+              <div class="row items-center no-wrap q-gutter-xs">
+                <q-badge v-if="member.role === 'OWNER'" color="primary" label="owner" />
+                <span v-else class="text-caption text-grey-6">{{ member.status }}</span>
+                <q-btn
+                  v-if="chatStore.isWorkspaceOwner && member.role !== 'OWNER'"
+                  flat
+                  round
+                  dense
+                  size="sm"
+                  icon="person_remove"
+                  color="negative"
+                  :aria-label="`Remove @${member.username}`"
+                  @click="confirmRemoveWorkspaceMember(member)"
+                >
+                  <q-tooltip>Remove from workspace</q-tooltip>
+                </q-btn>
+              </div>
+            </q-item-section>
+          </q-item>
+        </q-list>
+      </q-card>
+    </q-dialog>
+
     <q-dialog v-model="addWorkspaceMemberDialog">
       <q-card class="chat-dialog">
         <q-card-section class="row items-center justify-between">
@@ -423,7 +498,7 @@
           <q-item v-for="member in members" :key="member.id">
             <q-item-section avatar>
               <q-avatar
-                :color="member.status === 'online' ? 'positive' : 'grey-6'"
+                :color="statusColor(member.status)"
                 text-color="white"
               >
                 {{ member.name[0]?.toUpperCase() }}
@@ -467,6 +542,7 @@ const newChannelName = ref('')
 const newChannelType = ref('public')
 const inviteUsername = ref('')
 const addWorkspaceMemberDialog = ref(false)
+const workspaceMembersDialog = ref(false)
 const workspaceMemberUsername = ref('')
 const workspaceMemberSubmitting = ref(false)
 const inviteSubmitting = ref(false)
@@ -501,6 +577,9 @@ const previewedTyper = computed(() =>
   typingUsers.value.find(typer => typer.userId === previewUserId.value)
 )
 const members = computed(() => chatStore.getMembers(userStore))
+const workspaceMembers = computed(
+  () => chatStore.workspaceMembers[chatStore.activeWorkspaceId] || []
+)
 const sortedChannels = computed(() => chatStore.sortedChannels)
 const lastMessage = computed(() => {
   const messages = chatStore.channelMessages[chatStore.activeChannel] || []
@@ -721,25 +800,38 @@ function authorName(msg) {
   return msg.author === 'me' ? userStore.shownName : msg.author
 }
 
-function messageParts(text) {
-  return text
+// Mentions come from the server with the nickname as it was written, so they
+// keep working after the mentioned user renames themselves
+function messageParts(msg) {
+  const mentions = new Map(
+    (msg.mentions || []).map(mention => [mention.as, mention.userId])
+  )
+  return msg.text
     .split(/(@\w+)/g)
     .filter(Boolean)
     .map(part => {
-      const username = part.slice(1).toLowerCase()
-      const isMention =
-        part.startsWith('@') &&
-        members.value.some(member => member.username.toLowerCase() === username)
+      const mentionedId = part.startsWith('@')
+        ? mentions.get(part.slice(1).toLowerCase())
+        : undefined
       return {
         text: part,
-        mention: isMention,
-        me: isMention && username === userStore.username.toLowerCase()
+        mention: Boolean(mentionedId),
+        me: mentionedId === String(userStore.id)
       }
     })
 }
 
 function isMentioned(msg) {
-  return msg.author !== 'me' && messageParts(msg.text).some(part => part.me)
+  return (
+    msg.author !== 'me' &&
+    (msg.mentions || []).some(mention => mention.userId === String(userStore.id))
+  )
+}
+
+function statusColor(status) {
+  if (status === 'online') return 'positive'
+  if (status === 'dnd') return 'negative'
+  return 'grey-6'
 }
 
 function channelNameRule(value) {
@@ -832,6 +924,66 @@ async function inviteMember() {
   } finally {
     inviteSubmitting.value = false
   }
+}
+
+async function openWorkspaceMembersDialog() {
+  try {
+    await chatStore.loadWorkspaceMembers()
+    workspaceMembersDialog.value = true
+  } catch (error) {
+    $q.notify({ type: 'negative', message: error.message })
+  }
+}
+
+function confirm(title, message, action) {
+  $q.dialog({
+    title,
+    message,
+    cancel: true,
+    persistent: true,
+    ok: { label: title, color: 'negative', flat: true }
+  }).onOk(async () => {
+    try {
+      await action()
+    } catch (error) {
+      $q.notify({ type: 'negative', message: error.message })
+    }
+  })
+}
+
+function confirmRemoveWorkspaceMember(member) {
+  confirm(
+    'Remove member',
+    `Remove @${member.username} from ${currentWorkspaceName.value}? Channels they created here will be closed.`,
+    async () => {
+      const result = await chatStore.removeWorkspaceMember(member.id)
+      $q.notify({ type: 'positive', message: result.message })
+    }
+  )
+}
+
+function confirmLeaveWorkspace() {
+  confirm(
+    'Leave workspace',
+    `Leave ${currentWorkspaceName.value}? Channels you created here will be closed.`,
+    async () => {
+      const result = await chatStore.leaveActiveWorkspace()
+      $q.notify({ type: 'positive', message: result.message })
+      await router.push(chatStore.workspacePath())
+    }
+  )
+}
+
+function confirmDeleteWorkspace() {
+  confirm(
+    'Delete workspace',
+    `Delete ${currentWorkspaceName.value} with all its channels and messages? This cannot be undone.`,
+    async () => {
+      const result = await chatStore.deleteActiveWorkspace()
+      $q.notify({ type: 'positive', message: result.message })
+      await router.push(chatStore.workspacePath())
+    }
+  )
 }
 
 function openAddWorkspaceMemberDialog() {

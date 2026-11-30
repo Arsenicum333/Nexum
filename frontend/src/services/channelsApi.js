@@ -12,6 +12,24 @@ export const channelsApi = {
     })
   },
 
+  workspaceMembers(workspaceId) {
+    return request(`/workspaces/${workspaceId}/members`)
+  },
+
+  removeWorkspaceMember(workspaceId, userId) {
+    return request(`/workspaces/${workspaceId}/members/${userId}`, {
+      method: 'DELETE'
+    })
+  },
+
+  leaveWorkspace(workspaceId) {
+    return request(`/workspaces/${workspaceId}/leave`, { method: 'POST' })
+  },
+
+  deleteWorkspace(workspaceId) {
+    return request(`/workspaces/${workspaceId}`, { method: 'DELETE' })
+  },
+
   addWorkspaceMember(workspaceId, username) {
     return request(`/workspaces/${workspaceId}/members`, {
       method: 'POST',
@@ -37,8 +55,11 @@ export const channelsApi = {
     })
   },
 
-  missed(since) {
-    return request(`/channels/missed?since=${encodeURIComponent(since)}`)
+  markRead(channelId, messageId) {
+    return request(`/channels/${channelId}/read`, {
+      method: 'POST',
+      body: JSON.stringify(messageId ? { messageId } : {})
+    })
   },
 
   members(channelId) {

@@ -33,7 +33,7 @@ function initialState() {
     channelMembers: {},
     unreadCounts: {},
     typing: {},
-    offlineSince: ''
+    workspaceMembers: {}
   }
 }
 
@@ -98,6 +98,11 @@ export const chatStore = reactive({
     this.textChannels.forEach(channel => {
       if (!this.channelMessages[channel.id])
         this.channelMessages[channel.id] = []
+      if (channel.unreadCount && channel.id !== this.activeChannel) {
+        this.unreadCounts[channel.id] = channel.unreadCount
+      } else {
+        delete this.unreadCounts[channel.id]
+      }
     })
     const savedChannel = this.workspaceActiveChannels[this.activeWorkspaceId]
     const preferredChannel = this.textChannels.find(
@@ -144,6 +149,60 @@ export const chatStore = reactive({
       role: member.role
     }))
     return this.channelMembers[channelId]
+  },
+
+  async refreshMembers(channelId) {
+    if (channelId === this.activeChannel) {
+      await this.loadMembers(channelId)
+    } else {
+      delete this.channelMembers[channelId]
+    }
+  },
+
+  async markChannelRead(channelId = this.activeChannel) {
+    if (!channelId) return
+    const channel = this.textChannels.find(item => item.id === channelId)
+    if (!channel || channel.invited) return
+    delete this.unreadCounts[channelId]
+    await channelsApi.markRead(channelId)
+  },
+
+  clearUnread(channelId) {
+    delete this.unreadCounts[channelId]
+  },
+
+  clearAllUnread() {
+    this.unreadCounts = {}
+  },
+
+  updateUser({ userId, username, displayName }) {
+    const id = String(userId)
+    const name = displayName || username
+    Object.values(this.channelMembers).forEach(members => {
+      members.forEach(member => {
+        if (member.id !== id) return
+        member.name = name
+        member.username = username
+      })
+    })
+    Object.values(this.workspaceMembers).forEach(members => {
+      members.forEach(member => {
+        if (member.id !== id) return
+        member.name = name
+        member.username = username
+      })
+    })
+    Object.values(this.channelMessages).forEach(messages => {
+      messages.forEach(message => {
+        if (message.authorId === id && message.author !== 'me') {
+          message.author = name
+        }
+      })
+    })
+    Object.values(this.typing).forEach(channelTyping => {
+      const typer = channelTyping[id]
+      if (typer) Object.assign(typer, { name, username })
+    })
   },
 
   openMembersDialog() {
@@ -242,7 +301,11 @@ export const chatStore = reactive({
   },
 
   updateMemberStatus(userId, status) {
-    Object.values(this.channelMembers).forEach(members => {
+    const lists = [
+      ...Object.values(this.channelMembers),
+      ...Object.values(this.workspaceMembers)
+    ]
+    lists.forEach(members => {
       members.forEach(member => {
         if (member.id === String(userId)) member.status = status.toLowerCase()
       })
@@ -293,15 +356,73 @@ export const chatStore = reactive({
     return older.length
   },
 
-  async catchUpAfterOffline() {
-    const since = this.offlineSince
-    this.offlineSince = ''
-    if (!since) return
-    const missed = await channelsApi.missed(since)
-    missed.forEach(({ channelId, count }) => {
-      if (channelId === this.activeChannel || !count) return
-      this.unreadCounts[channelId] = (this.unreadCounts[channelId] || 0) + count
-    })
+  get activeWorkspace() {
+    return (
+      this.workspaces.find(
+        workspace => workspace.id === this.activeWorkspaceId
+      ) || null
+    )
+  },
+
+  get isWorkspaceOwner() {
+    return this.activeWorkspace?.ownerId === String(userStore.id)
+  },
+
+  async loadWorkspaceMembers(workspaceId = this.activeWorkspaceId) {
+    if (!workspaceId) return []
+    const members = await channelsApi.workspaceMembers(workspaceId)
+    this.workspaceMembers[workspaceId] = members.map(member => ({
+      id: String(member.id),
+      name: member.displayName || member.username,
+      username: member.username,
+      status: member.status.toLowerCase(),
+      role: member.role
+    }))
+    return this.workspaceMembers[workspaceId]
+  },
+
+  async refreshWorkspaceMembers(workspaceId) {
+    if (this.workspaceMembers[workspaceId]) {
+      await this.loadWorkspaceMembers(workspaceId)
+    }
+  },
+
+  async removeWorkspaceMember(userId) {
+    const result = await channelsApi.removeWorkspaceMember(
+      this.activeWorkspaceId,
+      userId
+    )
+    await this.loadWorkspaceMembers()
+    return result
+  },
+
+  async leaveActiveWorkspace() {
+    const workspaceId = this.activeWorkspaceId
+    if (!workspaceId) return null
+    const result = await channelsApi.leaveWorkspace(workspaceId)
+    await this.forgetWorkspace(workspaceId)
+    return result
+  },
+
+  async deleteActiveWorkspace() {
+    const workspaceId = this.activeWorkspaceId
+    if (!workspaceId) return null
+    const result = await channelsApi.deleteWorkspace(workspaceId)
+    await this.forgetWorkspace(workspaceId)
+    return result
+  },
+
+  // Drops local state of a workspace the user is no longer in and switches
+  // to another one (or none)
+  async forgetWorkspace(workspaceId) {
+    this.workspaces = this.workspaces.filter(item => item.id !== workspaceId)
+    delete this.workspaceMembers[workspaceId]
+    delete this.workspaceActiveChannels[workspaceId]
+    if (this.activeWorkspaceId !== workspaceId) return
+    this.activeWorkspaceId = this.workspaces[0]?.id || ''
+    this.textChannels = []
+    this.setActiveChannel('')
+    if (this.activeWorkspaceId) await this.loadChannels()
   },
 
   async addWorkspaceMember(username) {

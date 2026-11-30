@@ -52,8 +52,11 @@ class Presence {
     await db.from('users').where('status', 'ONLINE').update({ status: 'OFFLINE' })
   }
 
-  private async getRelatedUserIds(userId: string) {
-    const rows = await db
+
+  // Everyone who can see this user: members of shared channels and of
+  // shared workspaces, plus the user themselves (for their other tabs)
+  async getRelatedUserIds(userId: string) {
+    const channelPeers = await db
       .from('channel_members as mine')
       .join('channel_members as others', 'others.channel_id', 'mine.channel_id')
       .join('channels', 'channels.id', 'mine.channel_id')
@@ -62,8 +65,19 @@ class Presence {
       .where('others.membership_status', 'ACTIVE')
       .whereNull('channels.deleted_at')
       .distinct('others.user_id')
+    const workspacePeers = await db
+      .from('workspace_members as mine')
+      .join('workspace_members as others', 'others.workspace_id', 'mine.workspace_id')
+      .where('mine.user_id', userId)
+      .distinct('others.user_id')
 
-    return [...new Set([userId, ...rows.map((row) => String(row.user_id))])]
+    return [
+      ...new Set([
+        userId,
+        ...channelPeers.map((row) => String(row.user_id)),
+        ...workspacePeers.map((row) => String(row.user_id)),
+      ]),
+    ]
   }
 }
 

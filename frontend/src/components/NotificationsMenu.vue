@@ -142,7 +142,7 @@
               size="sm"
               color="grey-7"
               label="Clear all"
-              @click="notificationStore.clear()"
+              @click="clearAll"
             />
           </div>
         </template>
@@ -156,6 +156,7 @@ import { computed } from 'vue'
 import { useQuasar } from 'quasar'
 import { userStore } from '@/store/userStore'
 import { notificationStore } from '@/store/notificationStore'
+import { chatStore } from '@/store/chatStore'
 import { authApi } from '@/services/authApi'
 
 const $q = useQuasar()
@@ -192,10 +193,19 @@ async function setMode(mode) {
   }
 }
 
-function markAllRead() {
-  visibleNotifications.value.forEach(item => {
-    notificationStore.markRead(item.id)
-  })
+async function markAllRead() {
+  try {
+    await authApi.markAllNotificationsRead()
+    notificationStore.markAllRead()
+    chatStore.clearAllUnread()
+  } catch (error) {
+    $q.notify({ type: 'negative', message: error.message })
+  }
+}
+
+async function clearAll() {
+  await markAllRead()
+  notificationStore.clear()
 }
 </script>
 

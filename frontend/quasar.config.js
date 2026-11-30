@@ -108,7 +108,7 @@ export default defineConfig((/* ctx */) => {
       // directives: [],
 
       // Quasar plugins
-      plugins: ['Notify', 'AppVisibility']
+      plugins: ['Notify', 'AppVisibility', 'Dialog']
     },
 
     // animations: 'all', // --- includes all animations
