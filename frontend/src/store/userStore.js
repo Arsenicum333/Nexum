@@ -18,8 +18,11 @@ export const userStore = reactive({
   },
 
   update(data) {
-    Object.assign(this, data)
-    if (data.status) this.status = data.status.toLowerCase()
+    const { status, preferredStatus, ...rest } = data
+    Object.assign(this, rest)
+    // Your own menu shows what you picked, not the connection-based status
+    const shown = preferredStatus || status
+    if (shown) this.status = shown.toLowerCase()
   },
 
   setAuthenticated(value) {

@@ -8,6 +8,6 @@ app.ready(async () => {
   const httpServer = server.getNodeServer()
   if (!httpServer) return
 
-  await presence.resetOnline()
+  await presence.resetVisibleStatuses()
   ws.boot(httpServer, presence, typing)
 })

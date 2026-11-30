@@ -243,7 +243,7 @@ async function refreshWorkspaces() {
         type: 'warning',
         message: 'You no longer have access to that workspace'
       })
-      await chatStore.forgetWorkspace(previousActive)
+      await chatStore.forgetWorkspace(previousActive, { wasActive: true })
       await router.push(chatStore.workspacePath())
     }
   } catch (error) {
@@ -325,9 +325,9 @@ async function connectSocket() {
         'members:changed': ({ channelId }) => {
           chatStore.refreshMembers(String(channelId)).catch(() => {})
         },
-        'channel:read': ({ channelId }) => {
-          chatStore.clearUnread(String(channelId))
-          notificationStore.markChannelRead(channelId)
+        'channel:read': ({ channelId, lastReadMessageId, unreadCount }) => {
+          chatStore.setUnread(String(channelId), unreadCount)
+          notificationStore.markReadUpTo(channelId, lastReadMessageId)
         },
         'channels:read-all': () => {
           chatStore.clearAllUnread()

@@ -81,6 +81,24 @@ export const notificationStore = reactive({
     if (item) item.read = true
   },
 
+  markReadUpTo(channelId, lastReadMessageId) {
+    if (!lastReadMessageId) return
+    const lastRead = BigInt(lastReadMessageId)
+    this.items.forEach(item => {
+      if (
+        item.channelId === String(channelId) &&
+        BigInt(item.messageId) <= lastRead
+      ) {
+        item.read = true
+      }
+    })
+  },
+
+  remove(ids) {
+    const removed = new Set(ids)
+    this.items = this.items.filter(item => !removed.has(item.id))
+  },
+
   markChannelRead(channelId) {
     this.items.forEach(item => {
       if (item.channelId === String(channelId)) item.read = true

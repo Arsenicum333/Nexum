@@ -175,7 +175,7 @@ export class NotificationSettingSchema extends BaseModel {
 }
 
 export class UserSchema extends BaseModel {
-  static $columns = ['createdAt', 'displayName', 'email', 'firstName', 'id', 'lastName', 'passwordHash', 'status', 'updatedAt', 'username'] as const
+  static $columns = ['createdAt', 'displayName', 'email', 'firstName', 'id', 'lastName', 'passwordHash', 'preferredStatus', 'status', 'updatedAt', 'username'] as const
   $columns = UserSchema.$columns
   @column.dateTime({ autoCreate: true })
   declare createdAt: DateTime
@@ -191,6 +191,8 @@ export class UserSchema extends BaseModel {
   declare lastName: string
   @column()
   declare passwordHash: string
+  @column()
+  declare preferredStatus: string
   @column()
   declare status: string
   @column.dateTime({ autoCreate: true, autoUpdate: true })

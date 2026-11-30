@@ -155,8 +155,22 @@ export default class ChannelsController {
       })
       .update({ last_read_message_id: target })
 
-    ws.emitToUsers([userId], 'channel:read', { channelId, lastReadMessageId: target })
-    return serialize({ lastReadMessageId: target })
+    const unread = await db
+      .from('messages')
+      .where('channel_id', channelId)
+      .whereNull('deleted_at')
+      .whereNot('author_id', userId)
+      .where('id', '>', target)
+      .count('* as total')
+      .first()
+    const unreadCount = Number(unread?.total || 0)
+
+    ws.emitToUsers([userId], 'channel:read', {
+      channelId,
+      lastReadMessageId: target,
+      unreadCount,
+    })
+    return serialize({ lastReadMessageId: target, unreadCount })
   }
 
   async store({ auth, request, response, serialize }: HttpContext) {
@@ -486,16 +500,25 @@ export default class ChannelsController {
       })
     }
 
-    const [invitation] = await db
-      .insertQuery()
-      .table('invitations')
-      .insert({
-        channel_id: channelId,
-        inviter_id: userId,
-        invitee_id: String(invitee.id),
-        status: 'PENDING',
-      })
-      .returning(['id'])
+    let invitation: { id: string | number }
+    try {
+      ;[invitation] = await db
+        .insertQuery()
+        .table('invitations')
+        .insert({
+          channel_id: channelId,
+          inviter_id: userId,
+          invitee_id: String(invitee.id),
+          status: 'PENDING',
+        })
+        .returning(['id'])
+    } catch (error) {
+      // Two concurrent invites: the partial unique index lets only one through
+      if (this.isUniqueViolation(error)) {
+        return response.conflict({ message: 'This user already has a pending invitation' })
+      }
+      throw error
+    }
 
     this.notifyChannelsChanged([String(invitee.id)])
     return response.created(
@@ -865,7 +888,7 @@ export default class ChannelsController {
     const channelId = this.getChannelId(params.id, response)
     if (!channelId) return
     const { content } = await request.validateUsing(createMessageValidator)
-    if (user.status === 'OFFLINE') {
+    if (user.preferredStatus === 'OFFLINE') {
       return response.forbidden({
         message: 'You are offline. Switch to online to send messages',
       })

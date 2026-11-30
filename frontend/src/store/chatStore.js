@@ -171,6 +171,24 @@ export const chatStore = reactive({
     delete this.unreadCounts[channelId]
   },
 
+  setUnread(channelId, count) {
+    if (count && channelId !== this.activeChannel) {
+      this.unreadCounts[channelId] = count
+    } else {
+      delete this.unreadCounts[channelId]
+    }
+  },
+
+  // Marks messages up to messageId as read; later ones stay unread
+  async markChannelReadUpTo(channelId, messageId) {
+    const { lastReadMessageId, unreadCount } = await channelsApi.markRead(
+      channelId,
+      messageId
+    )
+    this.setUnread(channelId, unreadCount)
+    return lastReadMessageId
+  },
+
   clearAllUnread() {
     this.unreadCounts = {}
   },
@@ -414,12 +432,19 @@ export const chatStore = reactive({
 
   // Drops local state of a workspace the user is no longer in and switches
   // to another one (or none)
-  async forgetWorkspace(workspaceId) {
+  // `wasActive` is needed when loadWorkspaces() already switched
+  // activeWorkspaceId away from the workspace that disappeared
+  async forgetWorkspace(
+    workspaceId,
+    { wasActive = this.activeWorkspaceId === workspaceId } = {}
+  ) {
     this.workspaces = this.workspaces.filter(item => item.id !== workspaceId)
     delete this.workspaceMembers[workspaceId]
     delete this.workspaceActiveChannels[workspaceId]
-    if (this.activeWorkspaceId !== workspaceId) return
-    this.activeWorkspaceId = this.workspaces[0]?.id || ''
+    if (!wasActive) return
+    if (!this.workspaces.some(item => item.id === this.activeWorkspaceId)) {
+      this.activeWorkspaceId = this.workspaces[0]?.id || ''
+    }
     this.textChannels = []
     this.setActiveChannel('')
     if (this.activeWorkspaceId) await this.loadChannels()

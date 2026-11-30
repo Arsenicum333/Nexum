@@ -193,19 +193,41 @@ async function setMode(mode) {
   }
 }
 
+// In "only mentions" mode only the mentions shown here are marked read:
+// each channel is read up to its latest listed mention, later messages stay
+// unread. Otherwise everything is marked read
 async function markAllRead() {
   try {
-    await authApi.markAllNotificationsRead()
-    notificationStore.markAllRead()
-    chatStore.clearAllUnread()
+    if (userStore.notificationMode !== 'mentions') {
+      await authApi.markAllNotificationsRead()
+      notificationStore.markAllRead()
+      chatStore.clearAllUnread()
+      return true
+    }
+
+    const latestByChannel = new Map()
+    visibleNotifications.value.forEach(item => {
+      const latest = latestByChannel.get(item.channelId)
+      if (!latest || BigInt(item.messageId) > BigInt(latest)) {
+        latestByChannel.set(item.channelId, item.messageId)
+      }
+    })
+    await Promise.all(
+      [...latestByChannel].map(async ([channelId, messageId]) => {
+        const lastRead = await chatStore.markChannelReadUpTo(channelId, messageId)
+        notificationStore.markReadUpTo(channelId, lastRead)
+      })
+    )
+    return true
   } catch (error) {
     $q.notify({ type: 'negative', message: error.message })
+    return false
   }
 }
 
 async function clearAll() {
-  await markAllRead()
-  notificationStore.clear()
+  const ids = visibleNotifications.value.map(item => item.id)
+  if (await markAllRead()) notificationStore.remove(ids)
 }
 </script>
 

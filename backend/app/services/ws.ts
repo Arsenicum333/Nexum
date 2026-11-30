@@ -89,6 +89,12 @@ class Ws {
     this.tokenCheckTimer.unref()
   }
 
+  async isConnected(userId: string) {
+    if (!this.io) return false
+    const sockets = await this.io.in(this.room(userId)).fetchSockets()
+    return sockets.length > 0
+  }
+
   // Closes every socket opened with this access token, e.g. right after logout
   disconnectToken(tokenId: string) {
     this.io?.in(this.tokenRoom(tokenId)).disconnectSockets(true)
