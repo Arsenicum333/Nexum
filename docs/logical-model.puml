@@ -12,6 +12,7 @@ entity User {
   email
   password_hash
   status
+  preferred_status
   created_at
   updated_at
 }
@@ -44,12 +45,23 @@ entity Channel {
   deleted_at
 }
 
+entity ChannelMember {
+  role
+  membership_status
+  joined_at
+  left_at
+}
+
 entity Message {
   id
   content
   created_at
   edited_at
   deleted_at
+}
+
+entity MessageMention {
+  mentioned_as
 }
 
 entity Invitation {
@@ -77,13 +89,16 @@ User "1" -- "0..*" WorkspaceMember : joins
 Workspace "1" -- "0..*" WorkspaceMember : contains
 Workspace "1" -- "0..*" Channel : contains
 
-User "0..*" -- "0..*" Channel : belongs to
+User "1" -- "0..*" ChannelMember : joins
+Channel "1" -- "0..*" ChannelMember : contains
+ChannelMember "0..*" -- "0..1" Message : last read
 User "1" -- "0..*" Channel : owns
 
 User "1" -- "0..*" Message : sends
 Channel "1" -- "0..*" Message : contains
 
-Message "0..*" -- "0..*" User : mentions
+Message "1" -- "0..*" MessageMention : contains
+User "1" -- "0..*" MessageMention : is mentioned
 
 User "1" -- "0..*" Invitation : sends
 User "1" -- "0..*" Invitation : receives
