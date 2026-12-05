@@ -77,10 +77,6 @@ export default defineRouter((/* { store, ssrContext } */) => {
         return { path: chatStore.workspacePath(String(to.params.channelName)) }
       }
     }
-    if (!workspaceId && to.params.channelName) {
-      return { path: chatStore.workspacePath(String(to.params.channelName)) }
-    }
-
     if (to.params.channelName) {
       const findRequestedChannel = () =>
         chatStore.textChannels.find(

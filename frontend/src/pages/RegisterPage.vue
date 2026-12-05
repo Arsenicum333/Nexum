@@ -134,7 +134,7 @@ async function onSubmit() {
       })
     )
     userStore.setAuthenticated(true)
-    await router.push('/chat/general')
+    await router.push('/welcome')
   } catch (error) {
     $q.notify({ type: 'negative', message: error.message })
   } finally {

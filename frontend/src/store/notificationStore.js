@@ -20,9 +20,7 @@ function buildNotification(
       : `${message.author} in #${channelName}`,
     text: preview(message.text),
     createdAt: message.time,
-    to: workspaceId
-      ? `/workspace/${workspaceId}/chat/${channelName}`
-      : `/chat/${channelName}`
+    to: workspaceId ? `/workspace/${workspaceId}/chat/${channelName}` : '/'
   }
 }
 

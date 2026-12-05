@@ -8,14 +8,13 @@ const routes = [
       {
         path: '',
         redirect: () => {
-          if (typeof window === 'undefined') return '/chat/general'
+          if (typeof window === 'undefined') return '/welcome'
           const lastRoute = localStorage.getItem(LAST_ROUTE_KEY)
           const isValidRoute =
             lastRoute === '/account/edit' ||
             lastRoute === '/welcome' ||
-            /^\/workspace\/\d+\/chat\/[a-z0-9-]+$/.test(lastRoute || '') ||
-            /^\/chat\/[a-z0-9-]+$/.test(lastRoute || '')
-          return isValidRoute ? lastRoute : '/chat/general'
+            /^\/workspace\/\d+\/chat\/[a-z0-9-]+$/.test(lastRoute || '')
+          return isValidRoute ? lastRoute : '/welcome'
         }
       },
       {
@@ -28,10 +27,6 @@ const routes = [
       },
       {
         path: 'workspace/:workspaceId',
-        component: () => import('@/pages/ChatPage.vue')
-      },
-      {
-        path: 'chat/:channelName',
         component: () => import('@/pages/ChatPage.vue')
       },
       {
