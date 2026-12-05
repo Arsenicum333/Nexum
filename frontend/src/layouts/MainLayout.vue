@@ -220,6 +220,7 @@ async function selectWorkspace(workspace) {
 }
 
 async function reloadActiveChannel() {
+  if (userStore.status === 'offline') return
   chatStore.channelsRevision++
   refreshWorkspaces()
   if (!chatStore.activeChannel) return
@@ -265,6 +266,7 @@ async function refreshWorkspaces() {
 }
 
 async function loadNotificationFeed() {
+  if (userStore.status === 'offline' || userStore.status === 'dnd') return
   try {
     await notificationStore.load()
   } catch (error) {
@@ -300,10 +302,10 @@ function notifyAboutMessage(payload) {
   if (!notification) return
 
   const appVisible = $q.appVisible
-  if (isOnScreen(notification.channelId)) return
+  if (isOnScreen(notification.channelId) || userStore.status === 'dnd') return
 
   notificationStore.add(notification)
-  if (appVisible || userStore.status === 'dnd') return
+  if (appVisible) return
 
   notifier.show({
     title: notification.title,
@@ -337,12 +339,14 @@ async function connectSocket() {
     socketService.connect({
       events: {
         'message:new': payload => {
+          if (userStore.status === 'offline') return
           chatStore.receiveMessage(payload, {
             onScreen: isOnScreen(payload.channelId)
           })
           notifyAboutMessage(payload)
         },
         'channels:changed': () => {
+          if (userStore.status === 'offline') return
           chatStore.channelsRevision++
           chatStore.refreshWorkspaceCounts().catch(() => {})
         },
@@ -409,7 +413,9 @@ async function connectSocket() {
 watch(
   () => userStore.status,
   (status, previous) => {
-    if (previous !== 'offline' || status === 'offline') return
+    if (status === 'offline') return
+    if (previous === 'dnd') loadNotificationFeed()
+    if (previous !== 'offline') return
     // Back online: channel list (with unread counts from the server), the
     // open channel and the notification list catch up on what was missed
     reloadActiveChannel()

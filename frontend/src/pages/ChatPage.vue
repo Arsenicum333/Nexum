@@ -803,6 +803,7 @@ watch(
 
 async function refreshChannels() {
   if (document.visibilityState === 'hidden' || !userStore.authenticated) return
+  if (userStore.status === 'offline') return
   if (isRefreshingChannels) {
     refreshQueued = true
     return
