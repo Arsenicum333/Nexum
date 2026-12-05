@@ -69,6 +69,12 @@
         <q-icon name="terminal" color="primary" />
       </template>
       <template #append>
+        <span
+          v-if="showCounter"
+          class="text-caption q-mr-xs"
+          :class="overLimit ? 'text-negative' : 'text-grey-6'"
+          >{{ commandLength }} / {{ MESSAGE_MAX_LENGTH }}</span
+        >
         <q-btn
           round
           flat
@@ -245,8 +251,13 @@ const mentionOptions = computed(() => {
   )
 })
 
+const MESSAGE_MAX_LENGTH = 4000
+const COUNTER_MIN_LENGTH = 2000
 const TYPING_THROTTLE_MS = 100
 const TYPING_KEEPALIVE_MS = 5000
+const commandLength = computed(() => command.value.trim().length)
+const showCounter = computed(() => commandLength.value >= COUNTER_MIN_LENGTH)
+const overLimit = computed(() => commandLength.value > MESSAGE_MAX_LENGTH)
 let typingChannelId = ''
 let lastSentText = ''
 let lastSentAt = 0
