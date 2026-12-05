@@ -81,6 +81,36 @@
         />
       </template>
     </q-input>
+
+    <q-dialog v-model="helpOpen" @hide="commandInput?.focus()">
+      <q-card class="help-dialog">
+        <q-card-section class="row items-center justify-between no-wrap">
+          <div class="ellipsis">
+            <div class="text-h6">Commands</div>
+            <div class="text-caption text-grey-6 ellipsis">{{
+              helpContext
+            }}</div>
+          </div>
+          <q-btn v-close-popup flat round dense icon="close" />
+        </q-card-section>
+
+        <q-separator />
+
+        <q-list separator class="help-list scroll">
+          <q-item v-for="item in availableCommands" :key="item.name">
+            <q-item-section>
+              <q-item-label class="text-weight-medium">{{
+                item.usage
+              }}</q-item-label>
+              <q-item-label caption>{{ item.summary }}</q-item-label>
+            </q-item-section>
+            <q-item-section side v-if="item.ownerOnly">
+              <q-badge color="primary" label="owner" />
+            </q-item-section>
+          </q-item>
+        </q-list>
+      </q-card>
+    </q-dialog>
   </div>
 </template>
 
@@ -98,6 +128,7 @@ const route = useRoute()
 const router = useRouter()
 const command = ref('')
 const commandInput = ref(null)
+const helpOpen = ref(false)
 const isSubmitting = ref(false)
 
 const currentChannelName = computed(() => {
@@ -117,23 +148,32 @@ const inputPlaceholder = computed(() =>
 )
 
 const commands = [
-  { name: 'help', usage: '/help', hasArgs: false, available: () => true },
+  {
+    name: 'help',
+    usage: '/help',
+    hasArgs: false,
+    summary: 'Show the commands available right now',
+    available: () => true
+  },
   {
     name: 'join',
     usage: '/join channelName [private]',
     hasArgs: true,
+    summary: 'Join a channel or create a new one',
     available: () => Boolean(chatStore.activeWorkspaceId)
   },
   {
     name: 'list',
     usage: '/list',
     hasArgs: false,
+    summary: 'Show the members of this channel',
     available: channel => Boolean(channel)
   },
   {
     name: 'invite',
     usage: '/invite nickName',
     hasArgs: true,
+    summary: 'Invite a user to this channel',
     available: channel =>
       Boolean(channel) && (channel.isOwner || !channel.private)
   },
@@ -142,12 +182,14 @@ const commands = [
     usage: '/revoke nickName',
     hasArgs: true,
     ownerOnly: true,
+    summary: 'Remove a user from your private channel',
     available: channel => Boolean(channel?.isOwner && channel.private)
   },
   {
     name: 'kick',
     usage: '/kick nickName',
     hasArgs: true,
+    summary: 'Vote to kick a user out of this channel',
     available: channel =>
       Boolean(channel) && (channel.isOwner || !channel.private)
   },
@@ -156,12 +198,14 @@ const commands = [
     usage: '/quit',
     hasArgs: false,
     ownerOnly: true,
+    summary: 'Close the channel you own',
     available: channel => Boolean(channel?.isOwner)
   },
   {
     name: 'cancel',
     usage: '/cancel',
     hasArgs: false,
+    summary: 'Leave this channel',
     available: channel => Boolean(channel)
   }
 ]
@@ -170,6 +214,12 @@ const members = computed(() => chatStore.getMembers(userStore))
 const availableCommands = computed(() => {
   const channel = route.path.includes('/chat/') ? currentChannel.value : null
   return commands.filter(item => item.available(channel))
+})
+const helpContext = computed(() => {
+  const channel = route.path.includes('/chat/') ? currentChannel.value : null
+  if (!channel) return 'No channel open'
+  const role = channel.isOwner ? 'owner' : 'member'
+  return `#${channel.name} · ${channel.private ? 'private' : 'public'} · ${role}`
 })
 const commandQuery = computed(() => {
   const match = command.value.match(/^\/(\w*)$/)
@@ -352,11 +402,7 @@ async function runCommand(value) {
   const commandName = name.toLowerCase()
 
   if (commandName === 'help') {
-    $q.notify({
-      type: 'info',
-      message:
-        '/join channelName [private], /invite nickName, /revoke nickName, /kick nickName, /quit'
-    })
+    helpOpen.value = true
     return true
   }
 
@@ -483,6 +529,15 @@ async function runCommand(value) {
 .account-slot {
   width: 79px;
   flex: 0 0 79px;
+}
+
+.help-dialog {
+  width: 28rem;
+  max-width: calc(100vw - 1.5rem);
+}
+
+.help-list {
+  max-height: 60vh;
 }
 
 .mention-menu {
