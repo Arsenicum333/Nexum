@@ -128,7 +128,7 @@
               outlined
               autofocus
               label="Workspace name"
-              hint="Up to 24 characters"
+              hint="Up to 40 characters"
               :rules="[workspaceNameRule]"
             />
           </q-card-section>
@@ -182,7 +182,7 @@ const workspaceRailVisible = computed({
 function workspaceNameRule(value) {
   const name = (value || '').trim()
   if (!name) return 'Enter a workspace name'
-  if (name.length > 24) return 'Use up to 24 characters'
+  if (name.length > 40) return 'Use up to 40 characters'
   if (
     workspaces.value.some(
       item => item.name.toLowerCase() === name.toLowerCase()

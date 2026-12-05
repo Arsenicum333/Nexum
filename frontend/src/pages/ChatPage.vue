@@ -902,6 +902,7 @@ function statusColor(status) {
 function channelNameRule(value) {
   const normalizedName = value.trim().toLowerCase()
   if (!normalizedName) return 'Enter a channel name'
+  if (normalizedName.length > 40) return 'Use up to 40 characters'
   if (!/^[a-z0-9-]+$/.test(normalizedName))
     return 'Use lowercase letters, numbers or hyphens'
   if (chatStore.textChannels.some(channel => channel.name === normalizedName))

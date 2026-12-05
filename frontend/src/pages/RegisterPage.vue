@@ -57,7 +57,8 @@
                 type="password"
                 label="Password"
                 :rules="[
-                  val => (val && val.length >= 8) || 'At least 8 characters'
+                  val => (val && val.length >= 8) || 'At least 8 characters',
+                  val => val.length <= 32 || 'At most 32 characters'
                 ]"
               />
             </div>
