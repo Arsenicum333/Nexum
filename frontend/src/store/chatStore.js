@@ -375,12 +375,18 @@ export const chatStore = reactive({
         limit: MESSAGES_PAGE_SIZE
       })
       const loaded = messages.map(formatMessage)
-      const loadedIds = new Set(loaded.map(message => message.id))
+      const cached = this.channelMessages[channelId] || []
+      const cachedIds = new Set(cached.map(message => message.id))
+      const keepCache = loaded.some(message => cachedIds.has(message.id))
+      const base = keepCache
+        ? [...cached, ...loaded.filter(message => !cachedIds.has(message.id))]
+        : loaded
+      const baseIds = new Set(base.map(message => message.id))
       this.channelMessages[channelId] = [
-        ...loaded,
-        ...buffer.filter(message => !loadedIds.has(message.id))
+        ...base,
+        ...buffer.filter(message => !baseIds.has(message.id))
       ]
-      this.channelHasMore[channelId] = hasMore
+      if (!keepCache) this.channelHasMore[channelId] = hasMore
     } finally {
       if (toRaw(this.channelLoading[channelId]) === buffer) {
         delete this.channelLoading[channelId]
