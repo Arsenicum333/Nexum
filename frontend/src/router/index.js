@@ -61,7 +61,7 @@ export default defineRouter((/* { store, ssrContext } */) => {
       }
     }
 
-    await chatStore.loadWorkspaces()
+    if (!chatStore.workspaces.length) await chatStore.loadWorkspaces()
     if (!chatStore.workspaces.length) {
       const isEmptyStateRoute =
         to.path === '/welcome' || to.path === '/account/edit'
@@ -82,10 +82,15 @@ export default defineRouter((/* { store, ssrContext } */) => {
     }
 
     if (to.params.channelName) {
-      await chatStore.loadChannels()
-      const requestedChannel = chatStore.textChannels.find(
-        channel => channel.name === to.params.channelName
-      )
+      const findRequestedChannel = () =>
+        chatStore.textChannels.find(
+          channel => channel.name === to.params.channelName
+        )
+      let requestedChannel = findRequestedChannel()
+      if (!requestedChannel || requestedChannel.invited) {
+        await chatStore.loadChannels()
+        requestedChannel = findRequestedChannel()
+      }
       if (requestedChannel && !requestedChannel.invited) {
         chatStore.setActiveChannel(requestedChannel.id)
       } else {

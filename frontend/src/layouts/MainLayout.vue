@@ -221,6 +221,7 @@ async function selectWorkspace(workspace) {
 
 async function reloadActiveChannel() {
   chatStore.channelsRevision++
+  refreshWorkspaces()
   if (!chatStore.activeChannel) return
   try {
     await Promise.all([
@@ -446,9 +447,6 @@ watch(
 )
 
 onMounted(() => {
-  chatStore.loadWorkspaces().catch(error => {
-    $q.notify({ type: 'negative', message: error.message })
-  })
   connectSocket()
   loadNotificationSettings()
   loadNotificationFeed()
