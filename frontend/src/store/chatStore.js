@@ -10,6 +10,7 @@ const typingTimers = new Map()
 function formatMessage(message) {
   return {
     ...message,
+    createdAt: message.time,
     time: new Date(message.time).toLocaleTimeString([], {
       hour: '2-digit',
       minute: '2-digit'

@@ -109,7 +109,9 @@
             </q-item-section>
 
             <q-item-section side top>
-              <q-item-label caption>{{ item.time }}</q-item-label>
+              <q-item-label caption>{{
+                formatDateTime(item.createdAt)
+              }}</q-item-label>
               <q-icon
                 v-if="!item.read"
                 name="circle"
@@ -166,6 +168,15 @@ const modes = [
   { value: 'mentions', label: 'Only mentions', icon: 'alternate_email' },
   { value: 'off', label: 'Turn off', icon: 'notifications_off' }
 ]
+
+function formatDateTime(value) {
+  return new Date(value).toLocaleString([], {
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit'
+  })
+}
 
 const isOff = computed(() => userStore.notificationMode === 'off')
 

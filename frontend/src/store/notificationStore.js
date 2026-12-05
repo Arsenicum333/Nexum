@@ -19,10 +19,7 @@ function buildNotification(
       ? `${message.author} mentioned you in #${channelName}`
       : `${message.author} in #${channelName}`,
     text: preview(message.text),
-    time: new Date(message.time).toLocaleTimeString([], {
-      hour: '2-digit',
-      minute: '2-digit'
-    }),
+    createdAt: message.time,
     to: workspaceId
       ? `/workspace/${workspaceId}/chat/${channelName}`
       : `/chat/${channelName}`

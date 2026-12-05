@@ -274,47 +274,61 @@
         </div>
 
         <template v-if="currentChannel">
-          <div
-            v-for="msg in currentMessages"
+          <template
+            v-for="{ message: msg, separator } in messageItems"
             :key="msg.id"
-            class="q-mb-md q-pa-xs rounded-borders"
-            :class="{ 'bg-orange-1': isMentioned(msg) }"
-            :style="{
-              borderLeft: isMentioned(msg)
-                ? '3px solid #ff9800'
-                : '3px solid transparent'
-            }"
           >
-            <div class="row items-center q-mb-xs">
-              <q-avatar
-                size="1.75rem"
-                color="amber-8"
-                text-color="white"
-                class="q-mr-sm"
-              >
-                {{ authorName(msg)[0] }}
-              </q-avatar>
-              <span class="text-weight-bold q-mr-sm">{{
-                authorName(msg)
-              }}</span>
-              <span class="text-caption text-grey-6">{{ msg.time }}</span>
+            <div
+              v-if="separator"
+              class="row items-center no-wrap q-my-md text-caption text-grey-6"
+            >
+              <q-separator class="col" />
+              <span class="q-px-md text-weight-medium">{{ separator }}</span>
+              <q-separator class="col" />
             </div>
-            <div class="q-pl-xl text-body2 text-grey-9">
-              <template v-for="(part, index) in messageParts(msg)" :key="index">
-                <span
-                  v-if="part.mention"
-                  class="q-px-xs rounded-borders text-weight-bold"
-                  :class="
-                    part.me
-                      ? 'bg-orange-3 text-orange-10'
-                      : 'bg-blue-1 text-primary'
-                  "
-                  >{{ part.text }}</span
+            <div
+              class="q-mb-md q-pa-xs rounded-borders"
+              :class="{ 'bg-orange-1': isMentioned(msg) }"
+              :style="{
+                borderLeft: isMentioned(msg)
+                  ? '3px solid #ff9800'
+                  : '3px solid transparent'
+              }"
+            >
+              <div class="row items-center q-mb-xs">
+                <q-avatar
+                  size="1.75rem"
+                  color="amber-8"
+                  text-color="white"
+                  class="q-mr-sm"
                 >
-                <span v-else>{{ part.text }}</span>
-              </template>
+                  {{ authorName(msg)[0] }}
+                </q-avatar>
+                <span class="text-weight-bold q-mr-sm">{{
+                  authorName(msg)
+                }}</span>
+                <span class="text-caption text-grey-6">{{ msg.time }}</span>
+              </div>
+              <div class="q-pl-xl text-body2 text-grey-9">
+                <template
+                  v-for="(part, index) in messageParts(msg)"
+                  :key="index"
+                >
+                  <span
+                    v-if="part.mention"
+                    class="q-px-xs rounded-borders text-weight-bold"
+                    :class="
+                      part.me
+                        ? 'bg-orange-3 text-orange-10'
+                        : 'bg-blue-1 text-primary'
+                    "
+                    >{{ part.text }}</span
+                  >
+                  <span v-else>{{ part.text }}</span>
+                </template>
+              </div>
             </div>
-          </div>
+          </template>
         </template>
       </q-scroll-area>
 
@@ -618,6 +632,31 @@ const lastMessage = computed(() => {
 const currentMessages = computed(
   () => chatStore.channelMessages[chatStore.activeChannel] || []
 )
+function dayLabel(value) {
+  const date = new Date(value)
+  const today = new Date()
+  const startOfDay = day =>
+    new Date(day.getFullYear(), day.getMonth(), day.getDate())
+  const daysAgo = Math.round((startOfDay(today) - startOfDay(date)) / 86400000)
+  if (daysAgo === 0) return 'Today'
+  if (daysAgo === 1) return 'Yesterday'
+  return date.toLocaleDateString([], {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: date.getFullYear() === today.getFullYear() ? undefined : 'numeric'
+  })
+}
+
+const messageItems = computed(() => {
+  let previousDay = ''
+  return currentMessages.value.map(message => {
+    const day = new Date(message.createdAt).toDateString()
+    const separator = day === previousDay ? '' : dayLabel(message.createdAt)
+    previousDay = day
+    return { message, separator }
+  })
+})
 const messagesLoaded = computed(
   () => chatStore.channelHasMore[chatStore.activeChannel] !== undefined
 )
