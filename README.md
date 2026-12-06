@@ -21,9 +21,8 @@ cd ../../backend
 npm install
 ```
 
-Create the backend environment file and generate the app key:
+Create the backend environment file and generate the app key (still in `backend`):
 ```bash
-cd backend
 cp .env.example .env
 node ace generate:key
 ```
@@ -46,9 +45,16 @@ docker compose up -d postgres
 The default connection uses database `nexum`, user `user`, and password `password`.
 These values can be overridden with `DB_DATABASE`, `DB_USER`, `DB_PASSWORD`, and `DB_PORT` in `backend/.env`.
 
-Run the database migrations:
+On a fresh clone, start the backend once so AdonisJS generates its files in
+`backend/.adonisjs` (the `ace` commands below need them). Stop it with `Ctrl+C`
+when it prints `started HTTP server`:
 ```bash
 cd backend
+npm run dev
+```
+
+Run the database migrations:
+```bash
 node ace migration:run
 ```
 
@@ -85,12 +91,15 @@ cd frontend
 npm run dev       # SPA
 npm run dev:pwa   # PWA
 ```
+The SPA opens at `http://localhost:9000`, the PWA at `http://localhost:9200`.
+To install the PWA, use Chrome or Edge (Firefox desktop does not install PWAs).
 
 **Backend (AdonisJS):**
 ```bash
 cd backend
 npm run dev
 ```
+The API runs at `http://localhost:3333`.
 
 ## Build
 
