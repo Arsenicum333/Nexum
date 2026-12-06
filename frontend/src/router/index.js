@@ -10,6 +10,7 @@ import routes from './routes.js'
 import { authApi } from '@/services/authApi'
 import { userStore } from '@/store/userStore'
 import { chatStore } from '@/store/chatStore'
+import { LAST_ROUTE_KEY, resetSession } from '@/services/session'
 
 /*
  * If not building with SSR mode, you can
@@ -41,7 +42,7 @@ export default defineRouter((/* { store, ssrContext } */) => {
     const isAuthRoute = to.path.startsWith('/auth/')
 
     if (!authApi.hasSession()) {
-      userStore.clear()
+      resetSession()
       return isAuthRoute
         ? true
         : { path: '/auth/login', query: { redirect: to.fullPath } }
@@ -51,13 +52,16 @@ export default defineRouter((/* { store, ssrContext } */) => {
       try {
         userStore.update(await authApi.profile())
         userStore.setAuthenticated(true)
-      } catch {
-        userStore.clear()
-        return { path: '/auth/login', query: { redirect: to.fullPath } }
+      } catch (error) {
+        resetSession()
+        if (error.status === 401) userStore.setAuthenticated(false)
+        return isAuthRoute
+          ? true
+          : { path: '/auth/login', query: { redirect: to.fullPath } }
       }
     }
 
-    await chatStore.loadWorkspaces()
+    if (!chatStore.workspaces.length) await chatStore.loadWorkspaces()
     if (!chatStore.workspaces.length) {
       const isEmptyStateRoute =
         to.path === '/welcome' || to.path === '/account/edit'
@@ -73,15 +77,16 @@ export default defineRouter((/* { store, ssrContext } */) => {
         return { path: chatStore.workspacePath(String(to.params.channelName)) }
       }
     }
-    if (!workspaceId && to.params.channelName) {
-      return { path: chatStore.workspacePath(String(to.params.channelName)) }
-    }
-
     if (to.params.channelName) {
-      await chatStore.loadChannels()
-      const requestedChannel = chatStore.textChannels.find(
-        channel => channel.name === to.params.channelName
-      )
+      const findRequestedChannel = () =>
+        chatStore.textChannels.find(
+          channel => channel.name === to.params.channelName
+        )
+      let requestedChannel = findRequestedChannel()
+      if (!requestedChannel || requestedChannel.invited) {
+        await chatStore.loadChannels()
+        requestedChannel = findRequestedChannel()
+      }
       if (requestedChannel && !requestedChannel.invited) {
         chatStore.setActiveChannel(requestedChannel.id)
       } else {
@@ -98,7 +103,7 @@ export default defineRouter((/* { store, ssrContext } */) => {
       !to.path.startsWith('/auth/') &&
       to.path !== '/'
     ) {
-      localStorage.setItem('nexum:last-route', to.fullPath)
+      localStorage.setItem(LAST_ROUTE_KEY, to.fullPath)
     }
   })
 

@@ -14,10 +14,27 @@ entity users {
   email : VARCHAR(255) <<UQ>>
   password_hash : VARCHAR(255)
   status : VARCHAR(16) <<CHECK>>
+  preferred_status : VARCHAR(16) <<CHECK>>
   created_at : TIMESTAMP
   updated_at : TIMESTAMP
   --
   CHECK (status IN ('ONLINE', 'DND', 'OFFLINE'))
+  CHECK (preferred_status IN ('ONLINE', 'DND', 'OFFLINE'))
+  UNIQUE INDEX (LOWER(username))
+}
+
+entity auth_access_tokens {
+  id : BIGINT <<PK>>
+  --
+  tokenable_id : BIGINT <<FK>>
+  type : VARCHAR
+  name : VARCHAR <<NULL>>
+  hash : VARCHAR
+  abilities : TEXT
+  created_at : TIMESTAMP
+  updated_at : TIMESTAMP
+  last_used_at : TIMESTAMP <<NULL>>
+  expires_at : TIMESTAMP <<NULL>>
 }
 
 entity notification_settings {
@@ -39,6 +56,8 @@ entity workspaces {
   owner_id : BIGINT <<FK>>
   created_at : TIMESTAMP
   updated_at : TIMESTAMP
+  --
+  CHECK (length(trim(name)) > 0)
 }
 
 entity workspace_members {
@@ -58,13 +77,15 @@ entity channels {
   --
   name : VARCHAR(40)
   channel_type : VARCHAR(8) <<CHECK>>
-  workspace_id : BIGINT <<FK>>
+  workspace_id : BIGINT <<FK, NULL>>
   owner_id : BIGINT <<FK>>
   created_at : TIMESTAMP
   last_activity_at : TIMESTAMP
   deleted_at : TIMESTAMP <<NULL>>
   --
   CHECK (channel_type IN ('PUBLIC', 'PRIVATE'))
+  INDEX (workspace_id)
+  UNIQUE INDEX (workspace_id, name) WHERE deleted_at IS NULL
 }
 
 entity channel_members {
@@ -76,6 +97,7 @@ entity channel_members {
   membership_status : VARCHAR(16) <<CHECK>>
   joined_at : TIMESTAMP
   left_at : TIMESTAMP <<NULL>>
+  last_read_message_id : BIGINT <<FK, NULL>>
   --
   UNIQUE (channel_id, user_id)
   CHECK (role IN ('OWNER', 'MEMBER'))
@@ -91,6 +113,8 @@ entity messages {
   created_at : TIMESTAMP
   edited_at : TIMESTAMP <<NULL>>
   deleted_at : TIMESTAMP <<NULL>>
+  --
+  INDEX (channel_id, id)
 }
 
 entity message_mentions {
@@ -98,6 +122,7 @@ entity message_mentions {
   --
   message_id : BIGINT <<FK>>
   mentioned_user_id : BIGINT <<FK>>
+  mentioned_as : VARCHAR(40) <<NULL>>
   --
   UNIQUE (message_id, mentioned_user_id)
 }
@@ -114,6 +139,7 @@ entity invitations {
   --
   CHECK (status IN ('PENDING', 'ACCEPTED', 'DECLINED', 'REVOKED'))
   CHECK (inviter_id <> invitee_id)
+  UNIQUE INDEX (channel_id, invitee_id) WHERE status = 'PENDING'
 }
 
 entity kick_votes {
@@ -137,11 +163,40 @@ entity channel_bans {
   created_at : TIMESTAMP
   revoked_at : TIMESTAMP <<NULL>>
   created_by : BIGINT <<FK>>
+  --
+  UNIQUE INDEX (channel_id, user_id) WHERE revoked_at IS NULL
 }
 
+note right of users
+  status: what other users see. Equals
+  preferred_status while the user has an
+  open socket, OFFLINE otherwise.
+  preferred_status: what the user picked.
+end note
+
 note right of channels
-  name must be unique among active channels.
-  Deleted channel names can be reused.
+  name is unique among active channels
+  of the same workspace. Names of deleted
+  channels can be reused.
+  Channels without a new message for
+  30 days get deleted_at set.
+end note
+
+note right of channel_members
+  last_read_message_id drives unread
+  counters and the notification list.
+  Set to NULL if that message is deleted.
+end note
+
+note right of message_mentions
+  mentioned_as keeps the nickname as it
+  was written, so the mention stays
+  highlighted after a rename.
+end note
+
+note right of kick_votes
+  3 votes from active members of a public
+  channel turn a kick into a ban.
 end note
 
 note right of channel_bans
@@ -149,6 +204,7 @@ note right of channel_bans
   in a channel.
 end note
 
+users "1" -- "0..*" auth_access_tokens : authenticates with
 users "1" -- "0..1" notification_settings : has
 users "1" -- "0..*" workspaces : owns
 users "1" -- "0..*" workspace_members : joins
@@ -157,6 +213,7 @@ workspaces "1" -- "0..*" channels : contains
 users "1" -- "0..*" channels : owns
 users "1" -- "0..*" channel_members : joins
 channels "1" -- "0..*" channel_members : contains
+messages "0..1" -- "0..*" channel_members : last read by
 users "1" -- "0..*" messages : authors
 channels "1" -- "0..*" messages : contains
 messages "1" -- "0..*" message_mentions : contains

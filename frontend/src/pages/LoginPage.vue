@@ -92,7 +92,7 @@ async function onSubmit() {
 }
 
 function routeTarget() {
-  return router.currentRoute.value.query.redirect || '/chat/general'
+  return router.currentRoute.value.query.redirect || '/welcome'
 }
 </script>
 

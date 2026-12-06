@@ -2,7 +2,7 @@ import { BaseSchema } from '@adonisjs/lucid/schema'
 
 export default class extends BaseSchema {
   async up() {
-    this.schema.createTable('workspaces', table => {
+    this.schema.createTable('workspaces', (table) => {
       table.bigIncrements('id')
       table.string('name', 40).notNullable().unique()
       table
@@ -19,7 +19,7 @@ export default class extends BaseSchema {
       'ALTER TABLE workspaces ADD CONSTRAINT workspaces_name_check CHECK (length(trim(name)) > 0)'
     )
 
-    this.schema.createTable('workspace_members', table => {
+    this.schema.createTable('workspace_members', (table) => {
       table.bigIncrements('id')
       table
         .bigInteger('workspace_id')
@@ -42,7 +42,7 @@ export default class extends BaseSchema {
       "ALTER TABLE workspace_members ADD CONSTRAINT workspace_members_role_check CHECK (role IN ('OWNER', 'MEMBER'))"
     )
 
-    this.schema.alterTable('channels', table => {
+    this.schema.alterTable('channels', (table) => {
       table
         .bigInteger('workspace_id')
         .nullable()
@@ -54,7 +54,7 @@ export default class extends BaseSchema {
   }
 
   async down() {
-    this.schema.alterTable('channels', table => {
+    this.schema.alterTable('channels', (table) => {
       table.dropIndex(['workspace_id'])
       table.dropColumn('workspace_id')
     })

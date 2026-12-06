@@ -7,7 +7,6 @@
     color="grey-7"
     aria-label="Notifications"
   >
-
     <q-tooltip>Notifications</q-tooltip>
 
     <q-badge v-if="unreadCount" color="negative" floating rounded>
@@ -110,7 +109,9 @@
             </q-item-section>
 
             <q-item-section side top>
-              <q-item-label caption>{{ item.time }}</q-item-label>
+              <q-item-label caption>{{
+                formatDateTime(item.createdAt)
+              }}</q-item-label>
               <q-icon
                 v-if="!item.read"
                 name="circle"
@@ -142,7 +143,7 @@
               size="sm"
               color="grey-7"
               label="Clear all"
-              @click="notificationStore.clear()"
+              @click="clearAll"
             />
           </div>
         </template>
@@ -156,6 +157,7 @@ import { computed } from 'vue'
 import { useQuasar } from 'quasar'
 import { userStore } from '@/store/userStore'
 import { notificationStore } from '@/store/notificationStore'
+import { chatStore } from '@/store/chatStore'
 import { authApi } from '@/services/authApi'
 
 const $q = useQuasar()
@@ -166,6 +168,15 @@ const modes = [
   { value: 'mentions', label: 'Only mentions', icon: 'alternate_email' },
   { value: 'off', label: 'Turn off', icon: 'notifications_off' }
 ]
+
+function formatDateTime(value) {
+  return new Date(value).toLocaleString([], {
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit'
+  })
+}
 
 const isOff = computed(() => userStore.notificationMode === 'off')
 
@@ -192,10 +203,45 @@ async function setMode(mode) {
   }
 }
 
-function markAllRead() {
-  visibleNotifications.value.forEach(item => {
-    notificationStore.markRead(item.id)
-  })
+// In "only mentions" mode only the mentions shown here are marked read:
+// each channel is read up to its latest listed mention, later messages stay
+// unread. Otherwise everything is marked read
+async function markAllRead() {
+  try {
+    if (userStore.notificationMode !== 'mentions') {
+      await authApi.markAllNotificationsRead()
+      notificationStore.markAllRead()
+      chatStore.clearAllUnread()
+      chatStore.clearWorkspaceCounts()
+      return true
+    }
+
+    const latestByChannel = new Map()
+    visibleNotifications.value.forEach(item => {
+      const latest = latestByChannel.get(item.channelId)
+      if (!latest || BigInt(item.messageId) > BigInt(latest)) {
+        latestByChannel.set(item.channelId, item.messageId)
+      }
+    })
+    await Promise.all(
+      [...latestByChannel].map(async ([channelId, messageId]) => {
+        const lastRead = await chatStore.markChannelReadUpTo(
+          channelId,
+          messageId
+        )
+        notificationStore.markReadUpTo(channelId, lastRead)
+      })
+    )
+    return true
+  } catch (error) {
+    $q.notify({ type: 'negative', message: error.message })
+    return false
+  }
+}
+
+async function clearAll() {
+  const ids = visibleNotifications.value.map(item => item.id)
+  if (await markAllRead()) notificationStore.remove(ids)
 }
 </script>
 

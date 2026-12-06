@@ -52,7 +52,7 @@ export class ChannelBanSchema extends BaseModel {
 }
 
 export class ChannelMemberSchema extends BaseModel {
-  static $columns = ['channelId', 'id', 'joinedAt', 'leftAt', 'membershipStatus', 'role', 'userId'] as const
+  static $columns = ['channelId', 'id', 'joinedAt', 'lastReadMessageId', 'leftAt', 'membershipStatus', 'role', 'userId'] as const
   $columns = ChannelMemberSchema.$columns
   @column()
   declare channelId: bigint | number
@@ -60,6 +60,8 @@ export class ChannelMemberSchema extends BaseModel {
   declare id: bigint | number
   @column.dateTime()
   declare joinedAt: DateTime
+  @column()
+  declare lastReadMessageId: bigint | number | null
   @column.dateTime()
   declare leftAt: DateTime | null
   @column()
@@ -126,10 +128,12 @@ export class KickVoteSchema extends BaseModel {
 }
 
 export class MessageMentionSchema extends BaseModel {
-  static $columns = ['id', 'mentionedUserId', 'messageId'] as const
+  static $columns = ['id', 'mentionedAs', 'mentionedUserId', 'messageId'] as const
   $columns = MessageMentionSchema.$columns
   @column({ isPrimary: true })
   declare id: bigint | number
+  @column()
+  declare mentionedAs: string | null
   @column()
   declare mentionedUserId: bigint | number
   @column()
@@ -171,7 +175,7 @@ export class NotificationSettingSchema extends BaseModel {
 }
 
 export class UserSchema extends BaseModel {
-  static $columns = ['createdAt', 'displayName', 'email', 'firstName', 'id', 'lastName', 'passwordHash', 'status', 'updatedAt', 'username'] as const
+  static $columns = ['createdAt', 'displayName', 'email', 'firstName', 'id', 'lastName', 'passwordHash', 'preferredStatus', 'status', 'updatedAt', 'username'] as const
   $columns = UserSchema.$columns
   @column.dateTime({ autoCreate: true })
   declare createdAt: DateTime
@@ -187,6 +191,8 @@ export class UserSchema extends BaseModel {
   declare lastName: string
   @column()
   declare passwordHash: string
+  @column()
+  declare preferredStatus: string
   @column()
   declare status: string
   @column.dateTime({ autoCreate: true, autoUpdate: true })

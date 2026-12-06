@@ -69,6 +69,12 @@
         <q-icon name="terminal" color="primary" />
       </template>
       <template #append>
+        <span
+          v-if="showCounter"
+          class="text-caption q-mr-xs"
+          :class="overLimit ? 'text-negative' : 'text-grey-6'"
+          >{{ commandLength }} / {{ MESSAGE_MAX_LENGTH }}</span
+        >
         <q-btn
           round
           flat
@@ -76,10 +82,42 @@
           icon="send"
           color="primary"
           aria-label="Send command"
+          :loading="isSubmitting"
+          :disable="overLimit"
           @click="submitCommand"
         />
       </template>
     </q-input>
+
+    <q-dialog v-model="helpOpen" @hide="commandInput?.focus()">
+      <q-card class="help-dialog">
+        <q-card-section class="row items-center justify-between no-wrap">
+          <div class="ellipsis">
+            <div class="text-h6">Commands</div>
+            <div class="text-caption text-grey-6 ellipsis">{{
+              helpContext
+            }}</div>
+          </div>
+          <q-btn v-close-popup flat round dense icon="close" />
+        </q-card-section>
+
+        <q-separator />
+
+        <q-list separator class="help-list scroll">
+          <q-item v-for="item in availableCommands" :key="item.name">
+            <q-item-section>
+              <q-item-label class="text-weight-medium">{{
+                item.usage
+              }}</q-item-label>
+              <q-item-label caption>{{ item.summary }}</q-item-label>
+            </q-item-section>
+            <q-item-section side v-if="item.ownerOnly">
+              <q-badge color="primary" label="owner" />
+            </q-item-section>
+          </q-item>
+        </q-list>
+      </q-card>
+    </q-dialog>
   </div>
 </template>
 
@@ -90,6 +128,7 @@ import { useRoute, useRouter } from 'vue-router'
 import UserMenu from '@/components/UserMenu.vue'
 import { chatStore } from '@/store/chatStore'
 import { userStore } from '@/store/userStore'
+import { network } from '@/services/network'
 import { socketService } from '@/services/socket'
 
 const $q = useQuasar()
@@ -97,6 +136,8 @@ const route = useRoute()
 const router = useRouter()
 const command = ref('')
 const commandInput = ref(null)
+const helpOpen = ref(false)
+const isSubmitting = ref(false)
 
 const currentChannelName = computed(() => {
   const channel = chatStore.textChannels.find(
@@ -115,23 +156,32 @@ const inputPlaceholder = computed(() =>
 )
 
 const commands = [
-  { name: 'help', usage: '/help', hasArgs: false, available: () => true },
+  {
+    name: 'help',
+    usage: '/help',
+    hasArgs: false,
+    summary: 'Show the commands available right now',
+    available: () => true
+  },
   {
     name: 'join',
     usage: '/join channelName [private]',
     hasArgs: true,
+    summary: 'Join a channel or create a new one',
     available: () => Boolean(chatStore.activeWorkspaceId)
   },
   {
     name: 'list',
     usage: '/list',
     hasArgs: false,
+    summary: 'Show the members of this channel',
     available: channel => Boolean(channel)
   },
   {
     name: 'invite',
     usage: '/invite nickName',
     hasArgs: true,
+    summary: 'Invite a user to this channel',
     available: channel =>
       Boolean(channel) && (channel.isOwner || !channel.private)
   },
@@ -140,12 +190,14 @@ const commands = [
     usage: '/revoke nickName',
     hasArgs: true,
     ownerOnly: true,
+    summary: 'Remove a user from your private channel',
     available: channel => Boolean(channel?.isOwner && channel.private)
   },
   {
     name: 'kick',
     usage: '/kick nickName',
     hasArgs: true,
+    summary: 'Vote to kick a user out of this channel',
     available: channel =>
       Boolean(channel) && (channel.isOwner || !channel.private)
   },
@@ -154,12 +206,14 @@ const commands = [
     usage: '/quit',
     hasArgs: false,
     ownerOnly: true,
+    summary: 'Close the channel you own',
     available: channel => Boolean(channel?.isOwner)
   },
   {
     name: 'cancel',
     usage: '/cancel',
     hasArgs: false,
+    summary: 'Leave this channel',
     available: channel => Boolean(channel)
   }
 ]
@@ -168,6 +222,12 @@ const members = computed(() => chatStore.getMembers(userStore))
 const availableCommands = computed(() => {
   const channel = route.path.includes('/chat/') ? currentChannel.value : null
   return commands.filter(item => item.available(channel))
+})
+const helpContext = computed(() => {
+  const channel = route.path.includes('/chat/') ? currentChannel.value : null
+  if (!channel) return 'No channel open'
+  const role = channel.isOwner ? 'owner' : 'member'
+  return `#${channel.name} · ${channel.private ? 'private' : 'public'} · ${role}`
 })
 const commandQuery = computed(() => {
   const match = command.value.match(/^\/(\w*)$/)
@@ -193,8 +253,13 @@ const mentionOptions = computed(() => {
   )
 })
 
+const MESSAGE_MAX_LENGTH = 4000
+const COUNTER_MIN_LENGTH = 2000
 const TYPING_THROTTLE_MS = 100
 const TYPING_KEEPALIVE_MS = 5000
+const commandLength = computed(() => command.value.trim().length)
+const showCounter = computed(() => commandLength.value >= COUNTER_MIN_LENGTH)
+const overLimit = computed(() => commandLength.value > MESSAGE_MAX_LENGTH)
 let typingChannelId = ''
 let lastSentText = ''
 let lastSentAt = 0
@@ -236,7 +301,8 @@ function stopTyping() {
 
 function updateTyping() {
   const channelId = draftChannelId.value
-  const text = channelId && userStore.status !== 'offline' ? draftText(command.value) : ''
+  const text =
+    channelId && userStore.status !== 'offline' ? draftText(command.value) : ''
 
   if (typingChannelId && typingChannelId !== channelId) stopTyping()
   if (!channelId) return
@@ -289,8 +355,9 @@ function onEnter() {
 
 async function submitCommand() {
   const value = command.value.trim()
-  if (!value) return
+  if (!value || isSubmitting.value) return
 
+  isSubmitting.value = true
   let submitted = true
   try {
     if (value.startsWith('/')) {
@@ -316,15 +383,38 @@ async function submitCommand() {
   } catch (error) {
     $q.notify({ type: 'negative', message: error.message })
     submitted = false
+  } finally {
+    isSubmitting.value = false
   }
 
-  if (submitted) {
+  if (submitted && command.value.trim() === value) {
     command.value = ''
-    commandInput.value?.focus()
   }
+  if (submitted) commandInput.value?.focus()
 }
 
 async function sendMessage(value) {
+  if (userStore.status === 'offline') {
+    $q.notify({
+      type: 'info',
+      message: 'You are offline. Switch to online to send messages'
+    })
+    return false
+  }
+  if (!network.online) {
+    $q.notify({
+      type: 'warning',
+      message: 'No internet connection. Try again when you are back online'
+    })
+    return false
+  }
+  if (value.length > MESSAGE_MAX_LENGTH) {
+    $q.notify({
+      type: 'warning',
+      message: `Message is too long: ${value.length} of ${MESSAGE_MAX_LENGTH} characters`
+    })
+    return false
+  }
   try {
     await chatStore.addMessage(value)
     return true
@@ -339,11 +429,7 @@ async function runCommand(value) {
   const commandName = name.toLowerCase()
 
   if (commandName === 'help') {
-    $q.notify({
-      type: 'info',
-      message:
-        '/join channelName [private], /invite nickName, /revoke nickName, /kick nickName, /quit'
-    })
+    helpOpen.value = true
     return true
   }
 
@@ -415,7 +501,7 @@ async function runCommand(value) {
         ? await chatStore.revokeMember(username)
         : await chatStore.kickMember(username)
     $q.notify({
-      type: result?.banned === false ? 'info' : 'positive',
+      type: 'positive',
       message: result?.message || `/${commandName} completed`
     })
     return true
@@ -470,6 +556,15 @@ async function runCommand(value) {
 .account-slot {
   width: 79px;
   flex: 0 0 79px;
+}
+
+.help-dialog {
+  width: 28rem;
+  max-width: calc(100vw - 1.5rem);
+}
+
+.help-list {
+  max-height: 60vh;
 }
 
 .mention-menu {

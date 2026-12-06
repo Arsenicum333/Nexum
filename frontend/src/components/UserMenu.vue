@@ -104,6 +104,8 @@ import { useQuasar } from 'quasar'
 import { useRouter } from 'vue-router'
 import { userStore } from '@/store/userStore'
 import { authApi } from '@/services/authApi'
+import { resetSession } from '@/services/session'
+import { socketService } from '@/services/socket'
 
 const router = useRouter()
 const $q = useQuasar()
@@ -130,9 +132,17 @@ async function setStatus(status) {
 }
 
 async function logout() {
-  await authApi.logout()
-  userStore.clear()
-  router.push('/auth/login')
+  // Close the socket first: the server drops it when the token is deleted,
+  // and that must not look like an unexpected end of session
+  socketService.disconnect()
+  try {
+    await authApi.logout()
+  } catch {
+    // The local session is cleared even if the server request fails
+  } finally {
+    resetSession()
+    await router.push('/auth/login')
+  }
 }
 </script>
 

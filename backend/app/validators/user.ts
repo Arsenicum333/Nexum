@@ -39,3 +39,16 @@ export const statusValidator = vine.create({
 export const notificationSettingsValidator = vine.create({
   mode: vine.enum(['all', 'mentions', 'off']),
 })
+
+export const updateProfileValidator = vine.create({
+  firstName: vine.string().trim().minLength(1).maxLength(40),
+  lastName: vine.string().trim().minLength(1).maxLength(40),
+  displayName: vine.string().trim().maxLength(40).optional(),
+  username: vine
+    .string()
+    .trim()
+    .minLength(3)
+    .maxLength(40)
+    .regex(/^[a-zA-Z0-9_]+$/),
+  email: email(),
+})

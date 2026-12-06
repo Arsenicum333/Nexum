@@ -10,6 +10,7 @@ const typingTimers = new Map()
 function formatMessage(message) {
   return {
     ...message,
+    createdAt: message.time,
     time: new Date(message.time).toLocaleTimeString([], {
       hour: '2-digit',
       minute: '2-digit'
@@ -17,21 +18,37 @@ function formatMessage(message) {
   }
 }
 
+function initialState() {
+  return {
+    activeChannel: '',
+    membersDialogOpen: false,
+    workspaceRailVisible: true,
+    workspaces: [],
+    activeWorkspaceId: '',
+    workspaceActiveChannels: {},
+    textChannels: [],
+    channelMessages: {},
+    channelHasMore: {},
+    channelsRevision: 0,
+    channelLoading: {},
+    channelMembers: {},
+    unreadCounts: {},
+    typing: {},
+    workspaceMembers: {}
+  }
+}
+
 export const chatStore = reactive({
-  activeChannel: '',
-  membersDialogOpen: false,
-  workspaceRailVisible: true,
-  workspaces: [],
-  activeWorkspaceId: '',
-  workspaceActiveChannels: {},
-  textChannels: [],
-  channelMessages: {},
-  channelHasMore: {},
-  channelsRevision: 0,
-  channelLoading: {},
-  channelMembers: {},
-  unreadCounts: {},
-  typing: {},
+  ...initialState(),
+
+  reset() {
+    typingTimers.forEach(timer => clearTimeout(timer))
+    typingTimers.clear()
+    // channelsRevision only ever grows: watchers treat any change as
+    // "channels changed" and would refetch with a cleared session.
+    const { channelsRevision } = this
+    Object.assign(this, initialState(), { channelsRevision })
+  },
 
   get sortedChannels() {
     return [...this.textChannels].sort(
@@ -51,6 +68,34 @@ export const chatStore = reactive({
       this.activeWorkspaceId = this.workspaces[0]?.id || ''
     }
     return this.workspaces
+  },
+
+  // Refetches the workspace list together with its unread/invitation counters
+  async refreshWorkspaceCounts() {
+    if (!this.workspaces.length) return
+    await this.loadWorkspaces()
+  },
+
+  clearWorkspaceCounts() {
+    this.workspaces.forEach(workspace => {
+      workspace.unreadCount = 0
+    })
+  },
+
+  // Badge for the workspace rail; the open workspace shows its state in the
+  // channel list instead
+  workspaceBadge(workspace) {
+    if (workspace.id === this.activeWorkspaceId) return null
+    if (workspace.invitationCount) {
+      return { label: '!', color: 'orange-10' }
+    }
+    if (workspace.unreadCount) {
+      return {
+        label: workspace.unreadCount > 99 ? '99+' : workspace.unreadCount,
+        color: 'negative'
+      }
+    }
+    return null
   },
 
   workspacePath(channelName) {
@@ -82,6 +127,11 @@ export const chatStore = reactive({
     this.textChannels.forEach(channel => {
       if (!this.channelMessages[channel.id])
         this.channelMessages[channel.id] = []
+      if (channel.unreadCount && channel.id !== this.activeChannel) {
+        this.unreadCounts[channel.id] = channel.unreadCount
+      } else {
+        delete this.unreadCounts[channel.id]
+      }
     })
     const savedChannel = this.workspaceActiveChannels[this.activeWorkspaceId]
     const preferredChannel = this.textChannels.find(
@@ -128,6 +178,78 @@ export const chatStore = reactive({
       role: member.role
     }))
     return this.channelMembers[channelId]
+  },
+
+  async refreshMembers(channelId) {
+    if (channelId === this.activeChannel) {
+      await this.loadMembers(channelId)
+    } else {
+      delete this.channelMembers[channelId]
+    }
+  },
+
+  async markChannelRead(channelId = this.activeChannel) {
+    if (!channelId) return
+    const channel = this.textChannels.find(item => item.id === channelId)
+    if (!channel || channel.invited) return
+    delete this.unreadCounts[channelId]
+    await channelsApi.markRead(channelId)
+  },
+
+  clearUnread(channelId) {
+    delete this.unreadCounts[channelId]
+  },
+
+  setUnread(channelId, count) {
+    if (count && channelId !== this.activeChannel) {
+      this.unreadCounts[channelId] = count
+    } else {
+      delete this.unreadCounts[channelId]
+    }
+  },
+
+  // Marks messages up to messageId as read; later ones stay unread
+  async markChannelReadUpTo(channelId, messageId) {
+    const { lastReadMessageId, unreadCount } = await channelsApi.markRead(
+      channelId,
+      messageId
+    )
+    this.setUnread(channelId, unreadCount)
+    return lastReadMessageId
+  },
+
+  clearAllUnread() {
+    this.unreadCounts = {}
+  },
+
+  updateUser({ userId, username, displayName }) {
+    const id = String(userId)
+    const name = displayName || username
+    Object.values(this.channelMembers).forEach(members => {
+      members.forEach(member => {
+        if (member.id !== id) return
+        member.name = name
+        member.username = username
+      })
+    })
+    Object.values(this.workspaceMembers).forEach(members => {
+      members.forEach(member => {
+        if (member.id !== id) return
+        member.name = name
+        member.username = username
+      })
+    })
+    Object.values(this.channelMessages).forEach(messages => {
+      messages.forEach(message => {
+        if (message.authorId === id && message.author !== 'me') {
+          message.author = name
+        }
+      })
+    })
+    Object.values(this.typing).forEach(channelTyping => {
+      const typer = channelTyping[id]
+      if (typer) Object.assign(typer, { name, username })
+    })
   },
 
   openMembersDialog() {
@@ -197,7 +319,11 @@ export const chatStore = reactive({
     return Object.values(this.typing[channelId] || {})
   },
 
-  receiveMessage({ channelId, message }) {
+  // `onScreen`: the chat page of this channel is open in a visible tab
+  receiveMessage(
+    { channelId, workspaceId, message },
+    { onScreen = false } = {}
+  ) {
     this.clearTyping(channelId, message.authorId)
     const isMine = String(message.authorId) === String(userStore.id)
     const received = {
@@ -205,8 +331,12 @@ export const chatStore = reactive({
       author: isMine ? 'me' : message.author
     }
 
-    if (!isMine && channelId !== this.activeChannel) {
+    if (!isMine && !onScreen) {
       this.unreadCounts[channelId] = (this.unreadCounts[channelId] || 0) + 1
+    }
+    if (!isMine && workspaceId && workspaceId !== this.activeWorkspaceId) {
+      const workspace = this.workspaces.find(item => item.id === workspaceId)
+      if (workspace) workspace.unreadCount = (workspace.unreadCount || 0) + 1
     }
 
     const buffer = this.channelLoading[channelId]
@@ -226,7 +356,11 @@ export const chatStore = reactive({
   },
 
   updateMemberStatus(userId, status) {
-    Object.values(this.channelMembers).forEach(members => {
+    const lists = [
+      ...Object.values(this.channelMembers),
+      ...Object.values(this.workspaceMembers)
+    ]
+    lists.forEach(members => {
       members.forEach(member => {
         if (member.id === String(userId)) member.status = status.toLowerCase()
       })
@@ -234,6 +368,7 @@ export const chatStore = reactive({
   },
 
   async loadMessages(channelId) {
+    if (userStore.status === 'offline') return
     const buffer = []
     this.channelLoading[channelId] = buffer
     try {
@@ -241,12 +376,18 @@ export const chatStore = reactive({
         limit: MESSAGES_PAGE_SIZE
       })
       const loaded = messages.map(formatMessage)
-      const loadedIds = new Set(loaded.map(message => message.id))
+      const cached = this.channelMessages[channelId] || []
+      const cachedIds = new Set(cached.map(message => message.id))
+      const keepCache = loaded.some(message => cachedIds.has(message.id))
+      const base = keepCache
+        ? [...cached, ...loaded.filter(message => !cachedIds.has(message.id))]
+        : loaded
+      const baseIds = new Set(base.map(message => message.id))
       this.channelMessages[channelId] = [
-        ...loaded,
-        ...buffer.filter(message => !loadedIds.has(message.id))
+        ...base,
+        ...buffer.filter(message => !baseIds.has(message.id))
       ]
-      this.channelHasMore[channelId] = hasMore
+      if (!keepCache) this.channelHasMore[channelId] = hasMore
     } finally {
       if (toRaw(this.channelLoading[channelId]) === buffer) {
         delete this.channelLoading[channelId]
@@ -275,6 +416,87 @@ export const chatStore = reactive({
     this.channelMessages[channelId] = [...older, ...latest]
     this.channelHasMore[channelId] = hasMore
     return older.length
+  },
+
+  get activeWorkspace() {
+    return (
+      this.workspaces.find(
+        workspace => workspace.id === this.activeWorkspaceId
+      ) || null
+    )
+  },
+
+  get isWorkspaceOwner() {
+    return this.activeWorkspace?.ownerId === String(userStore.id)
+  },
+
+  async loadWorkspaceMembers(workspaceId = this.activeWorkspaceId) {
+    if (!workspaceId) return []
+    const members = await channelsApi.workspaceMembers(workspaceId)
+    this.workspaceMembers[workspaceId] = members.map(member => ({
+      id: String(member.id),
+      name: member.displayName || member.username,
+      username: member.username,
+      status: member.status.toLowerCase(),
+      role: member.role
+    }))
+    return this.workspaceMembers[workspaceId]
+  },
+
+  async refreshWorkspaceMembers(workspaceId) {
+    if (this.workspaceMembers[workspaceId]) {
+      await this.loadWorkspaceMembers(workspaceId)
+    }
+  },
+
+  async removeWorkspaceMember(userId) {
+    const result = await channelsApi.removeWorkspaceMember(
+      this.activeWorkspaceId,
+      userId
+    )
+    await this.loadWorkspaceMembers()
+    return result
+  },
+
+  async leaveActiveWorkspace() {
+    const workspaceId = this.activeWorkspaceId
+    if (!workspaceId) return null
+    const result = await channelsApi.leaveWorkspace(workspaceId)
+    await this.forgetWorkspace(workspaceId)
+    return result
+  },
+
+  async deleteActiveWorkspace() {
+    const workspaceId = this.activeWorkspaceId
+    if (!workspaceId) return null
+    const result = await channelsApi.deleteWorkspace(workspaceId)
+    await this.forgetWorkspace(workspaceId)
+    return result
+  },
+
+  // Drops local state of a workspace the user is no longer in and switches
+  // to another one (or none)
+  // `wasActive` is needed when loadWorkspaces() already switched
+  // activeWorkspaceId away from the workspace that disappeared
+  async forgetWorkspace(
+    workspaceId,
+    { wasActive = this.activeWorkspaceId === workspaceId } = {}
+  ) {
+    this.workspaces = this.workspaces.filter(item => item.id !== workspaceId)
+    delete this.workspaceMembers[workspaceId]
+    delete this.workspaceActiveChannels[workspaceId]
+    if (!wasActive) return
+    if (!this.workspaces.some(item => item.id === this.activeWorkspaceId)) {
+      this.activeWorkspaceId = this.workspaces[0]?.id || ''
+    }
+    this.textChannels = []
+    this.setActiveChannel('')
+    if (this.activeWorkspaceId) await this.loadChannels()
+  },
+
+  async addWorkspaceMember(username) {
+    if (!this.activeWorkspaceId) throw new Error('Open a workspace first')
+    return channelsApi.addWorkspaceMember(this.activeWorkspaceId, username)
   },
 
   async createWorkspace(name) {
@@ -317,9 +539,9 @@ export const chatStore = reactive({
       isPrivate ? 'PRIVATE' : 'PUBLIC',
       this.activeWorkspaceId
     )
-    if (!this.textChannels.some(item => item.id === channel.id)) {
-      this.textChannels.push(channel)
-    }
+    const index = this.textChannels.findIndex(item => item.id === channel.id)
+    if (index === -1) this.textChannels.push(channel)
+    else this.textChannels[index] = channel
     if (!this.channelMessages[channel.id]) this.channelMessages[channel.id] = []
     this.setActiveChannel(channel.id)
     return channel

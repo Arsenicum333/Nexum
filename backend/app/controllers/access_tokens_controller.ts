@@ -2,6 +2,7 @@ import User from '#models/user'
 import { loginValidator } from '#validators/user'
 import type { HttpContext } from '@adonisjs/core/http'
 import UserTransformer from '#transformers/user_transformer'
+import ws from '#services/ws'
 
 export default class AccessTokensController {
   async store({ request, serialize }: HttpContext) {
@@ -20,6 +21,7 @@ export default class AccessTokensController {
     const user = auth.getUserOrFail()
     if (user.currentAccessToken) {
       await User.accessTokens.delete(user, user.currentAccessToken.identifier)
+      ws.disconnectToken(String(user.currentAccessToken.identifier))
     }
 
     return {

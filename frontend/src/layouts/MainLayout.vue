@@ -16,6 +16,14 @@
 
         <q-toolbar-title shrink class="text-weight-bold">Nexum</q-toolbar-title>
       </q-toolbar>
+      <div
+        v-if="connectionMessage"
+        class="bg-negative text-white text-caption text-center q-py-xs q-px-md"
+        role="status"
+      >
+        <q-icon name="cloud_off" size="1rem" class="q-mr-xs" />
+        {{ connectionMessage }}
+      </div>
     </q-header>
 
     <q-drawer
@@ -52,6 +60,18 @@
               class="rounded-borders text-weight-bold"
             >
               {{ workspace.name[0].toUpperCase() }}
+              <q-badge
+                v-if="chatStore.workspaceBadge(workspace)"
+                floating
+                rounded
+                :color="chatStore.workspaceBadge(workspace).color"
+                :label="chatStore.workspaceBadge(workspace).label"
+                :aria-label="
+                  workspace.invitationCount
+                    ? 'Pending channel invitation'
+                    : `${workspace.unreadCount} unread messages`
+                "
+              />
             </q-avatar>
 
             <q-tooltip
@@ -116,7 +136,7 @@
               outlined
               autofocus
               label="Workspace name"
-              hint="Up to 24 characters"
+              hint="Up to 40 characters"
               :rules="[workspaceNameRule]"
             />
           </q-card-section>
@@ -147,6 +167,8 @@ import { notificationStore } from '@/store/notificationStore'
 import { authApi } from '@/services/authApi'
 import { notifier } from '@/services/notifier'
 import { socketService } from '@/services/socket'
+import { network } from '@/services/network'
+import { resetSession } from '@/services/session'
 
 const router = useRouter()
 const $q = useQuasar()
@@ -154,6 +176,12 @@ const route = useRoute()
 const createWorkspaceDialog = ref(false)
 const newWorkspaceName = ref('')
 const workspaces = computed(() => chatStore.workspaces)
+const connectionMessage = computed(() => {
+  if (!network.online) return 'No internet connection'
+  if (!network.serverReachable)
+    return 'Lost connection to the server. Reconnecting...'
+  return ''
+})
 const workspaceRailWidth = computed(() => ($q.screen.lt.md ? 56 : 80))
 const workspaceRailVisible = computed({
   get() {
@@ -169,7 +197,7 @@ const workspaceRailVisible = computed({
 function workspaceNameRule(value) {
   const name = (value || '').trim()
   if (!name) return 'Enter a workspace name'
-  if (name.length > 24) return 'Use up to 24 characters'
+  if (name.length > 40) return 'Use up to 40 characters'
   if (
     workspaces.value.some(
       item => item.name.toLowerCase() === name.toLowerCase()
@@ -207,13 +235,81 @@ async function selectWorkspace(workspace) {
 }
 
 async function reloadActiveChannel() {
+  if (userStore.status === 'offline') return
   chatStore.channelsRevision++
+  refreshWorkspaces()
   if (!chatStore.activeChannel) return
   try {
-    await chatStore.loadMessages(chatStore.activeChannel)
+    await Promise.all([
+      chatStore.loadMessages(chatStore.activeChannel),
+      chatStore.loadMembers(chatStore.activeChannel)
+    ])
   } catch (error) {
     $q.notify({ type: 'negative', message: error.message })
   }
+}
+
+async function refreshWorkspaces() {
+  try {
+    const previousIds = new Set(chatStore.workspaces.map(item => item.id))
+    const previousActive = chatStore.activeWorkspaceId
+    await chatStore.loadWorkspaces()
+    const currentIds = new Set(chatStore.workspaces.map(item => item.id))
+
+    const added = chatStore.workspaces.filter(item => !previousIds.has(item.id))
+    if (added.length) {
+      $q.notify({
+        type: 'positive',
+        message: `You were added to ${added.map(item => item.name).join(', ')}`
+      })
+      if (route.path === '/welcome') {
+        await router.push(chatStore.workspacePath())
+      }
+    }
+
+    if (previousActive && !currentIds.has(previousActive)) {
+      $q.notify({
+        type: 'warning',
+        message: 'You no longer have access to that workspace'
+      })
+      await chatStore.forgetWorkspace(previousActive, { wasActive: true })
+      await router.push(chatStore.workspacePath())
+    }
+  } catch (error) {
+    $q.notify({ type: 'negative', message: error.message })
+  }
+}
+
+async function loadNotificationFeed() {
+  if (userStore.status === 'offline' || userStore.status === 'dnd') return
+  try {
+    await notificationStore.load()
+  } catch (error) {
+    $q.notify({ type: 'negative', message: error.message })
+  }
+}
+
+async function endSession() {
+  try {
+    await authApi.profile()
+    // The session is still valid (e.g. the server restarted): reconnect
+    socketService.reconnect()
+  } catch (error) {
+    if (error.status !== 401) return
+    resetSession()
+    $q.notify({ type: 'warning', message: 'Your session has ended' })
+    await router.push('/auth/login')
+  }
+}
+
+// The chat page of this channel is open in a visible tab. Other pages (e.g.
+// account settings) keep a channel active without showing it.
+function isOnScreen(channelId) {
+  return (
+    $q.appVisible &&
+    route.path.includes('/chat/') &&
+    String(channelId) === chatStore.activeChannel
+  )
 }
 
 function notifyAboutMessage(payload) {
@@ -221,10 +317,10 @@ function notifyAboutMessage(payload) {
   if (!notification) return
 
   const appVisible = $q.appVisible
-  if (appVisible && notification.channelId === chatStore.activeChannel) return
+  if (isOnScreen(notification.channelId) || userStore.status === 'dnd') return
 
   notificationStore.add(notification)
-  if (appVisible || userStore.status === 'dnd') return
+  if (appVisible) return
 
   notifier.show({
     title: notification.title,
@@ -256,22 +352,73 @@ async function connectSocket() {
   try {
     if (!userStore.id) userStore.update(await authApi.profile())
     socketService.connect({
-      onMessage: payload => {
-        chatStore.receiveMessage(payload)
-        notifyAboutMessage(payload)
-      },
-      onChannelsChanged: () => chatStore.channelsRevision++,
-      onTyping: payload => chatStore.receiveTyping(payload),
-      onStatusChanged: ({ userId, status }) => {
-        chatStore.updateMemberStatus(userId, status)
-        if (String(userId) === String(userStore.id)) {
-          userStore.status = status.toLowerCase()
+      events: {
+        'message:new': payload => {
+          if (userStore.status === 'offline') return
+          chatStore.receiveMessage(payload, {
+            onScreen: isOnScreen(payload.channelId)
+          })
+          notifyAboutMessage(payload)
+        },
+        'channels:changed': () => {
+          if (userStore.status === 'offline') return
+          chatStore.channelsRevision++
+          chatStore.refreshWorkspaceCounts().catch(() => {})
+        },
+        'invitation:new': ({ channelName, workspaceName, inviter }) => {
+          $q.notify({
+            type: 'info',
+            icon: 'mail',
+            message: `@${inviter} invited you to #${channelName}${
+              workspaceName ? ` in ${workspaceName}` : ''
+            }`
+          })
+        },
+        'workspaces:changed': refreshWorkspaces,
+        'workspace-members:changed': ({ workspaceId }) => {
+          chatStore.refreshWorkspaceMembers(workspaceId).catch(() => {})
+        },
+        'members:changed': ({ channelId }) => {
+          chatStore.refreshMembers(String(channelId)).catch(() => {})
+        },
+        'channel:read': ({ channelId, lastReadMessageId, unreadCount }) => {
+          chatStore.setUnread(String(channelId), unreadCount)
+          notificationStore.markReadUpTo(channelId, lastReadMessageId)
+          // Read in another workspace (another tab): its rail badge changed
+          const inOpenWorkspace = chatStore.textChannels.some(
+            channel => channel.id === String(channelId)
+          )
+          if (!inOpenWorkspace)
+            chatStore.refreshWorkspaceCounts().catch(() => {})
+        },
+        'channels:read-all': () => {
+          chatStore.clearAllUnread()
+          chatStore.clearWorkspaceCounts()
+          notificationStore.markAllRead()
+        },
+        'user:updated': payload => {
+          chatStore.updateUser(payload)
+          if (String(payload.userId) === String(userStore.id)) {
+            userStore.update({
+              username: payload.username,
+              displayName: payload.displayName
+            })
+          }
+        },
+        typing: payload => chatStore.receiveTyping(payload),
+        'status:changed': ({ userId, status }) => {
+          chatStore.updateMemberStatus(userId, status)
+          if (String(userId) === String(userStore.id)) {
+            userStore.status = status.toLowerCase()
+          }
         }
       },
       onReconnect: () => {
         chatStore.resetTyping()
         reloadActiveChannel()
-      }
+        loadNotificationFeed()
+      },
+      onServerDisconnect: endSession
     })
   } catch (error) {
     $q.notify({ type: 'negative', message: error.message })
@@ -281,29 +428,55 @@ async function connectSocket() {
 watch(
   () => userStore.status,
   (status, previous) => {
-    if (previous === 'offline' && status !== 'offline') reloadActiveChannel()
+    if (status === 'offline') return
+    if (previous === 'dnd') loadNotificationFeed()
+    if (previous !== 'offline') return
+    // Back online: channel list (with unread counts from the server), the
+    // open channel and the notification list catch up on what was missed
+    reloadActiveChannel()
+    loadNotificationFeed()
   }
 )
 
+const MARK_READ_DELAY_MS = 500
+let markReadTimer = null
+
+const activeLastMessageId = computed(() => {
+  const messages = chatStore.channelMessages[chatStore.activeChannel] || []
+  return messages[messages.length - 1]?.id
+})
+
+// Whatever is on screen in a visible tab counts as read
 watch(
-  () => [chatStore.activeChannel, $q.appVisible],
-  ([channelId, appVisible]) => {
-    if (channelId && appVisible) notificationStore.markChannelRead(channelId)
+  () => [
+    chatStore.activeChannel,
+    $q.appVisible,
+    activeLastMessageId.value,
+    route.path
+  ],
+  ([channelId]) => {
+    clearTimeout(markReadTimer)
+    if (!channelId || !isOnScreen(channelId) || !userStore.authenticated) {
+      return
+    }
+    notificationStore.markChannelRead(channelId)
+    markReadTimer = setTimeout(() => {
+      chatStore.markChannelRead(channelId).catch(() => {})
+    }, MARK_READ_DELAY_MS)
   },
   { immediate: true }
 )
 
 onMounted(() => {
-  chatStore.loadWorkspaces().catch(error => {
-    $q.notify({ type: 'negative', message: error.message })
-  })
   connectSocket()
   loadNotificationSettings()
+  loadNotificationFeed()
   window.addEventListener('pointerdown', requestNotificationPermission)
   window.addEventListener('keydown', requestNotificationPermission)
 })
 
 onUnmounted(() => {
+  clearTimeout(markReadTimer)
   socketService.disconnect()
   chatStore.resetTyping()
   notificationStore.clear()

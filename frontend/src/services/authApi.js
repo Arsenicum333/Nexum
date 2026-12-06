@@ -1,4 +1,5 @@
-export const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3333/api/v1'
+export const API_URL =
+  import.meta.env.VITE_API_URL || 'http://localhost:3333/api/v1'
 const TOKEN_KEY = 'nexum:access-token'
 
 export function getToken() {
@@ -27,7 +28,9 @@ export async function request(path, options = {}) {
   if (!response.ok) {
     const message =
       payload?.errors?.[0]?.message || payload?.message || 'Request failed'
-    throw new Error(message)
+    const error = new Error(message)
+    error.status = response.status
+    throw error
   }
 
   return getPayload(payload)
@@ -59,6 +62,13 @@ export const authApi = {
     return request('/account/profile')
   },
 
+  async updateProfile(data) {
+    return request('/account/profile', {
+      method: 'PATCH',
+      body: JSON.stringify(data)
+    })
+  },
+
   async updateStatus(status) {
     return request('/account/status', {
       method: 'PATCH',
@@ -68,6 +78,14 @@ export const authApi = {
 
   async notificationSettings() {
     return request('/account/notifications')
+  },
+
+  async notificationFeed() {
+    return request('/account/notifications/feed')
+  },
+
+  async markAllNotificationsRead() {
+    return request('/account/notifications/read', { method: 'POST' })
   },
 
   async updateNotificationSettings(mode) {

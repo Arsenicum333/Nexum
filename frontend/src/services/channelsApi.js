@@ -12,6 +12,31 @@ export const channelsApi = {
     })
   },
 
+  workspaceMembers(workspaceId) {
+    return request(`/workspaces/${workspaceId}/members`)
+  },
+
+  removeWorkspaceMember(workspaceId, userId) {
+    return request(`/workspaces/${workspaceId}/members/${userId}`, {
+      method: 'DELETE'
+    })
+  },
+
+  leaveWorkspace(workspaceId) {
+    return request(`/workspaces/${workspaceId}/leave`, { method: 'POST' })
+  },
+
+  deleteWorkspace(workspaceId) {
+    return request(`/workspaces/${workspaceId}`, { method: 'DELETE' })
+  },
+
+  addWorkspaceMember(workspaceId, username) {
+    return request(`/workspaces/${workspaceId}/members`, {
+      method: 'POST',
+      body: JSON.stringify({ username })
+    })
+  },
+
   list(workspaceId) {
     return request(`/channels?workspaceId=${encodeURIComponent(workspaceId)}`)
   },
@@ -27,6 +52,13 @@ export const channelsApi = {
     return request('/channels/join', {
       method: 'POST',
       body: JSON.stringify({ name, type, workspaceId })
+    })
+  },
+
+  markRead(channelId, messageId) {
+    return request(`/channels/${channelId}/read`, {
+      method: 'POST',
+      body: JSON.stringify(messageId ? { messageId } : {})
     })
   },
 
@@ -80,9 +112,7 @@ export const channelsApi = {
     if (before) params.set('before', before)
     if (limit) params.set('limit', String(limit))
     const query = params.toString()
-    return request(
-      `/channels/${channelId}/messages${query ? `?${query}` : ''}`
-    )
+    return request(`/channels/${channelId}/messages${query ? `?${query}` : ''}`)
   },
 
   sendMessage(channelId, content) {

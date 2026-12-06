@@ -8,7 +8,70 @@
         class="q-pa-md text-weight-bold text-subtitle1 row items-center justify-between border-bottom"
       >
         <span class="ellipsis">{{ currentWorkspaceName }}</span>
-        <div class="row items-center">
+        <div class="row items-center no-wrap">
+          <q-btn
+            v-if="chatStore.activeWorkspaceId"
+            flat
+            round
+            dense
+            icon="expand_more"
+            size="sm"
+            color="grey-7"
+            aria-label="Workspace options"
+          >
+            <q-tooltip>Workspace options</q-tooltip>
+            <q-menu anchor="bottom right" self="top right">
+              <q-list dense style="min-width: 12.5rem">
+                <q-item
+                  clickable
+                  v-close-popup
+                  @click="openAddWorkspaceMemberDialog"
+                >
+                  <q-item-section avatar
+                    ><q-icon name="person_add"
+                  /></q-item-section>
+                  <q-item-section>Add people</q-item-section>
+                </q-item>
+                <q-item
+                  clickable
+                  v-close-popup
+                  @click="openWorkspaceMembersDialog"
+                >
+                  <q-item-section avatar
+                    ><q-icon name="group"
+                  /></q-item-section>
+                  <q-item-section>Members</q-item-section>
+                </q-item>
+                <q-separator />
+                <q-item
+                  v-if="chatStore.isWorkspaceOwner"
+                  clickable
+                  v-close-popup
+                  @click="confirmDeleteWorkspace"
+                >
+                  <q-item-section avatar>
+                    <q-icon name="delete" color="negative" />
+                  </q-item-section>
+                  <q-item-section class="text-negative"
+                    >Delete workspace</q-item-section
+                  >
+                </q-item>
+                <q-item
+                  v-else
+                  clickable
+                  v-close-popup
+                  @click="confirmLeaveWorkspace"
+                >
+                  <q-item-section avatar>
+                    <q-icon name="logout" color="negative" />
+                  </q-item-section>
+                  <q-item-section class="text-negative"
+                    >Leave workspace</q-item-section
+                  >
+                </q-item>
+              </q-list>
+            </q-menu>
+          </q-btn>
           <q-btn
             v-if="isMobile"
             flat
@@ -205,54 +268,70 @@
             size="1.5rem"
             color="primary"
           />
+          <span v-else-if="!messagesLoaded && userStore.status === 'offline'"
+            >You are offline. Messages will load when you switch to online</span
+          >
           <span v-else-if="messagesLoaded && !hasMore"
             >Beginning of #{{ currentChannelName }}</span
           >
         </div>
 
         <template v-if="currentChannel">
-          <div
-            v-for="msg in currentMessages"
+          <template
+            v-for="{ message: msg, separator } in messageItems"
             :key="msg.id"
-            class="q-mb-md q-pa-xs rounded-borders"
-            :class="{ 'bg-orange-1': isMentioned(msg) }"
-            :style="{
-              borderLeft: isMentioned(msg)
-                ? '3px solid #ff9800'
-                : '3px solid transparent'
-            }"
           >
-            <div class="row items-center q-mb-xs">
-              <q-avatar
-                size="1.75rem"
-                color="amber-8"
-                text-color="white"
-                class="q-mr-sm"
-              >
-                {{ authorName(msg)[0] }}
-              </q-avatar>
-              <span class="text-weight-bold q-mr-sm">{{ authorName(msg) }}</span>
-              <span class="text-caption text-grey-6">{{ msg.time }}</span>
+            <div
+              v-if="separator"
+              class="row items-center no-wrap q-my-md text-caption text-grey-6"
+            >
+              <q-separator class="col" />
+              <span class="q-px-md text-weight-medium">{{ separator }}</span>
+              <q-separator class="col" />
             </div>
-            <div class="q-pl-xl text-body2 text-grey-9">
-              <template
-                v-for="(part, index) in messageParts(msg.text)"
-                :key="index"
-              >
-                <span
-                  v-if="part.mention"
-                  class="q-px-xs rounded-borders text-weight-bold"
-                  :class="
-                    part.me
-                      ? 'bg-orange-3 text-orange-10'
-                      : 'bg-blue-1 text-primary'
-                  "
-                  >{{ part.text }}</span
+            <div
+              class="q-mb-md q-pa-xs rounded-borders"
+              :class="{ 'bg-orange-1': isMentioned(msg) }"
+              :style="{
+                borderLeft: isMentioned(msg)
+                  ? '3px solid #ff9800'
+                  : '3px solid transparent'
+              }"
+            >
+              <div class="row items-center q-mb-xs">
+                <q-avatar
+                  size="1.75rem"
+                  color="amber-8"
+                  text-color="white"
+                  class="q-mr-sm"
                 >
-                <span v-else>{{ part.text }}</span>
-              </template>
+                  {{ authorName(msg)[0] }}
+                </q-avatar>
+                <span class="text-weight-bold q-mr-sm">{{
+                  authorName(msg)
+                }}</span>
+                <span class="text-caption text-grey-6">{{ msg.time }}</span>
+              </div>
+              <div class="q-pl-xl text-body2 text-grey-9">
+                <template
+                  v-for="(part, index) in messageParts(msg)"
+                  :key="index"
+                >
+                  <span
+                    v-if="part.mention"
+                    class="q-px-xs rounded-borders text-weight-bold"
+                    :class="
+                      part.me
+                        ? 'bg-orange-3 text-orange-10'
+                        : 'bg-blue-1 text-primary'
+                    "
+                    >{{ part.text }}</span
+                  >
+                  <span v-else>{{ part.text }}</span>
+                </template>
+              </div>
             </div>
-          </div>
+          </template>
         </template>
       </q-scroll-area>
 
@@ -336,6 +415,95 @@
       </q-card>
     </q-dialog>
 
+    <q-dialog v-model="workspaceMembersDialog">
+      <q-card class="chat-dialog members-dialog">
+        <q-card-section class="row items-center justify-between">
+          <div>
+            <div class="text-h6">Workspace members</div>
+            <div class="text-caption text-grey-6">
+              {{ workspaceMembers.length }} members in
+              {{ currentWorkspaceName }}
+            </div>
+          </div>
+          <q-btn v-close-popup flat round dense icon="close" />
+        </q-card-section>
+        <q-list separator>
+          <q-item v-for="member in workspaceMembers" :key="member.id">
+            <q-item-section avatar>
+              <q-avatar :color="statusColor(member.status)" text-color="white">
+                {{ member.name[0]?.toUpperCase() }}
+              </q-avatar>
+            </q-item-section>
+            <q-item-section>
+              <q-item-label>{{ member.name }}</q-item-label>
+              <q-item-label caption>@{{ member.username }}</q-item-label>
+            </q-item-section>
+            <q-item-section side>
+              <div class="row items-center no-wrap q-gutter-xs">
+                <q-badge
+                  v-if="member.role === 'OWNER'"
+                  color="primary"
+                  label="owner"
+                />
+                <span v-else class="text-caption text-grey-6">{{
+                  member.status
+                }}</span>
+                <q-btn
+                  v-if="chatStore.isWorkspaceOwner && member.role !== 'OWNER'"
+                  flat
+                  round
+                  dense
+                  size="sm"
+                  icon="person_remove"
+                  color="negative"
+                  :aria-label="`Remove @${member.username}`"
+                  @click="confirmRemoveWorkspaceMember(member)"
+                >
+                  <q-tooltip>Remove from workspace</q-tooltip>
+                </q-btn>
+              </div>
+            </q-item-section>
+          </q-item>
+        </q-list>
+      </q-card>
+    </q-dialog>
+
+    <q-dialog v-model="addWorkspaceMemberDialog">
+      <q-card class="chat-dialog">
+        <q-card-section class="row items-center justify-between">
+          <div>
+            <div class="text-h6">Add people</div>
+            <div class="text-caption text-grey-6">
+              to {{ currentWorkspaceName }}
+            </div>
+          </div>
+          <q-btn v-close-popup flat round dense icon="close" />
+        </q-card-section>
+        <q-form @submit="addWorkspaceMember">
+          <q-card-section>
+            <q-input
+              v-model="workspaceMemberUsername"
+              outlined
+              autofocus
+              label="Nickname"
+              prefix="@"
+              hint="They will see this workspace right away"
+              :rules="[value => !!value?.trim() || 'Enter a nickname']"
+            />
+          </q-card-section>
+          <q-card-actions align="right" class="q-px-md q-pb-md">
+            <q-btn v-close-popup flat label="Cancel" />
+            <q-btn
+              color="primary"
+              label="Add"
+              type="submit"
+              :loading="workspaceMemberSubmitting"
+            />
+          </q-card-actions>
+        </q-form>
+      </q-card>
+    </q-dialog>
+
     <q-dialog v-model="chatStore.membersDialogOpen">
       <q-card class="chat-dialog members-dialog">
         <q-card-section class="row items-center justify-between">
@@ -373,10 +541,7 @@
           </q-item>
           <q-item v-for="member in members" :key="member.id">
             <q-item-section avatar>
-              <q-avatar
-                :color="member.status === 'online' ? 'positive' : 'grey-6'"
-                text-color="white"
-              >
+              <q-avatar :color="statusColor(member.status)" text-color="white">
                 {{ member.name[0]?.toUpperCase() }}
               </q-avatar>
             </q-item-section>
@@ -386,7 +551,10 @@
             </q-item-section>
             <q-item-section side>
               <q-badge
-                v-if="member.role === 'OWNER' || member.id === currentChannel?.ownerId"
+                v-if="
+                  member.role === 'OWNER' ||
+                  member.id === currentChannel?.ownerId
+                "
                 color="primary"
                 label="owner"
               />
@@ -417,6 +585,10 @@ const showChannels = ref(true)
 const newChannelName = ref('')
 const newChannelType = ref('public')
 const inviteUsername = ref('')
+const addWorkspaceMemberDialog = ref(false)
+const workspaceMembersDialog = ref(false)
+const workspaceMemberUsername = ref('')
+const workspaceMemberSubmitting = ref(false)
 const inviteSubmitting = ref(false)
 const scrollArea = ref(null)
 const loadingMore = ref(false)
@@ -444,11 +616,16 @@ const currentWorkspaceName = computed(
     )?.name || 'Nexum'
 )
 const previewUserId = ref('')
-const typingUsers = computed(() => chatStore.typingUsers(chatStore.activeChannel))
+const typingUsers = computed(() =>
+  chatStore.typingUsers(chatStore.activeChannel)
+)
 const previewedTyper = computed(() =>
   typingUsers.value.find(typer => typer.userId === previewUserId.value)
 )
 const members = computed(() => chatStore.getMembers(userStore))
+const workspaceMembers = computed(
+  () => chatStore.workspaceMembers[chatStore.activeWorkspaceId] || []
+)
 const sortedChannels = computed(() => chatStore.sortedChannels)
 const lastMessage = computed(() => {
   const messages = chatStore.channelMessages[chatStore.activeChannel] || []
@@ -458,6 +635,31 @@ const lastMessage = computed(() => {
 const currentMessages = computed(
   () => chatStore.channelMessages[chatStore.activeChannel] || []
 )
+function dayLabel(value) {
+  const date = new Date(value)
+  const today = new Date()
+  const startOfDay = day =>
+    new Date(day.getFullYear(), day.getMonth(), day.getDate())
+  const daysAgo = Math.round((startOfDay(today) - startOfDay(date)) / 86400000)
+  if (daysAgo === 0) return 'Today'
+  if (daysAgo === 1) return 'Yesterday'
+  return date.toLocaleDateString([], {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: date.getFullYear() === today.getFullYear() ? undefined : 'numeric'
+  })
+}
+
+const messageItems = computed(() => {
+  let previousDay = ''
+  return currentMessages.value.map(message => {
+    const day = new Date(message.createdAt).toDateString()
+    const separator = day === previousDay ? '' : dayLabel(message.createdAt)
+    previousDay = day
+    return { message, separator }
+  })
+})
 const messagesLoaded = computed(
   () => chatStore.channelHasMore[chatStore.activeChannel] !== undefined
 )
@@ -500,12 +702,7 @@ async function scrollToBottom() {
 
 async function loadMore() {
   const channelId = chatStore.activeChannel
-  if (
-    !channelId ||
-    loadingMore.value ||
-    loadingInitial.value ||
-    !hasMore.value
-  )
+  if (!channelId || loadingMore.value || loadingInitial.value || !hasMore.value)
     return
 
   loadingMore.value = true
@@ -608,7 +805,8 @@ watch(
 )
 
 async function refreshChannels() {
-  if (document.visibilityState === 'hidden') return
+  if (document.visibilityState === 'hidden' || !userStore.authenticated) return
+  if (userStore.status === 'offline') return
   if (isRefreshingChannels) {
     refreshQueued = true
     return
@@ -669,30 +867,46 @@ function authorName(msg) {
   return msg.author === 'me' ? userStore.shownName : msg.author
 }
 
-function messageParts(text) {
-  return text
+// Mentions come from the server with the nickname as it was written, so they
+// keep working after the mentioned user renames themselves
+function messageParts(msg) {
+  const mentions = new Map(
+    (msg.mentions || []).map(mention => [mention.as, mention.userId])
+  )
+  return msg.text
     .split(/(@\w+)/g)
     .filter(Boolean)
     .map(part => {
-      const username = part.slice(1).toLowerCase()
-      const isMention =
-        part.startsWith('@') &&
-        members.value.some(member => member.username.toLowerCase() === username)
+      const mentionedId = part.startsWith('@')
+        ? mentions.get(part.slice(1).toLowerCase())
+        : undefined
       return {
         text: part,
-        mention: isMention,
-        me: isMention && username === userStore.username.toLowerCase()
+        mention: Boolean(mentionedId),
+        me: mentionedId === String(userStore.id)
       }
     })
 }
 
 function isMentioned(msg) {
-  return msg.author !== 'me' && messageParts(msg.text).some(part => part.me)
+  return (
+    msg.author !== 'me' &&
+    (msg.mentions || []).some(
+      mention => mention.userId === String(userStore.id)
+    )
+  )
+}
+
+function statusColor(status) {
+  if (status === 'online') return 'positive'
+  if (status === 'dnd') return 'negative'
+  return 'grey-6'
 }
 
 function channelNameRule(value) {
   const normalizedName = value.trim().toLowerCase()
   if (!normalizedName) return 'Enter a channel name'
+  if (normalizedName.length > 40) return 'Use up to 40 characters'
   if (!/^[a-z0-9-]+$/.test(normalizedName))
     return 'Use lowercase letters, numbers or hyphens'
   if (chatStore.textChannels.some(channel => channel.name === normalizedName))
@@ -779,6 +993,86 @@ async function inviteMember() {
     $q.notify({ type: 'negative', message: error.message })
   } finally {
     inviteSubmitting.value = false
+  }
+}
+
+async function openWorkspaceMembersDialog() {
+  try {
+    await chatStore.loadWorkspaceMembers()
+    workspaceMembersDialog.value = true
+  } catch (error) {
+    $q.notify({ type: 'negative', message: error.message })
+  }
+}
+
+function confirm(title, message, action) {
+  $q.dialog({
+    title,
+    message,
+    cancel: true,
+    persistent: true,
+    ok: { label: title, color: 'negative', flat: true }
+  }).onOk(async () => {
+    try {
+      await action()
+    } catch (error) {
+      $q.notify({ type: 'negative', message: error.message })
+    }
+  })
+}
+
+function confirmRemoveWorkspaceMember(member) {
+  confirm(
+    'Remove member',
+    `Remove @${member.username} from ${currentWorkspaceName.value}? Channels they created here will be closed.`,
+    async () => {
+      const result = await chatStore.removeWorkspaceMember(member.id)
+      $q.notify({ type: 'positive', message: result.message })
+    }
+  )
+}
+
+function confirmLeaveWorkspace() {
+  confirm(
+    'Leave workspace',
+    `Leave ${currentWorkspaceName.value}? Channels you created here will be closed.`,
+    async () => {
+      const result = await chatStore.leaveActiveWorkspace()
+      $q.notify({ type: 'positive', message: result.message })
+      await router.push(chatStore.workspacePath())
+    }
+  )
+}
+
+function confirmDeleteWorkspace() {
+  confirm(
+    'Delete workspace',
+    `Delete ${currentWorkspaceName.value} with all its channels and messages? This cannot be undone.`,
+    async () => {
+      const result = await chatStore.deleteActiveWorkspace()
+      $q.notify({ type: 'positive', message: result.message })
+      await router.push(chatStore.workspacePath())
+    }
+  )
+}
+
+function openAddWorkspaceMemberDialog() {
+  workspaceMemberUsername.value = ''
+  addWorkspaceMemberDialog.value = true
+}
+
+async function addWorkspaceMember() {
+  const username = workspaceMemberUsername.value.trim().replace(/^@/, '')
+  if (!username || workspaceMemberSubmitting.value) return
+  workspaceMemberSubmitting.value = true
+  try {
+    const result = await chatStore.addWorkspaceMember(username)
+    addWorkspaceMemberDialog.value = false
+    $q.notify({ type: 'positive', message: result.message })
+  } catch (error) {
+    $q.notify({ type: 'negative', message: error.message })
+  } finally {
+    workspaceMemberSubmitting.value = false
   }
 }
 
