@@ -4,12 +4,28 @@
 import { defineConfig } from '#q-app'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { loadEnv } from 'vite'
 
 const repositoryRoot = fileURLToPath(new URL('../', import.meta.url))
 const frontendRoot = fileURLToPath(new URL('.', import.meta.url))
 
-export default defineConfig((/* ctx */) => {
+// Backend origins for the Content-Security-Policy in index.html. Same default
+// as API_URL in src/services/authApi.js
+function backendOrigins(ctx) {
+  const env = loadEnv(
+    ctx.prod ? 'production' : 'development',
+    frontendRoot,
+    'VITE_'
+  )
+  const apiUrl = env.VITE_API_URL || 'http://localhost:3333/api/v1'
+  const apiOrigin = new URL(apiUrl).origin
+  return { apiOrigin, socketOrigin: apiOrigin.replace(/^http/, 'ws') }
+}
+
+export default defineConfig(ctx => {
   return {
+    htmlVariables: backendOrigins(ctx),
+
     // https://v2.quasar.dev/quasar-cli-vite/prefetch-feature
     // preFetch: true,
 
@@ -182,7 +198,31 @@ export default defineConfig((/* ctx */) => {
 
     // https://v2.quasar.dev/quasar-cli-vite/developing-pwa/configuring-pwa
     pwa: {
-      workboxMode: 'GenerateSW' // 'GenerateSW' or 'InjectManifest'
+      workboxMode: 'GenerateSW', // 'GenerateSW' or 'InjectManifest'
+      // Quasar adds display_override: ['fullscreen', ...] by default; a chat
+      // app should open in a normal standalone window
+      extendPWAManifestJson(json) {
+        delete json.display_override
+      },
+      // The service worker caches only the app shell (HTML, JS, CSS, fonts,
+      // icons). API calls and the socket always go to the network, so the app
+      // never shows stale messages or another user's data after logout.
+      extendPWAGenerateSWOptions(opts) {
+        opts.navigateFallbackDenylist = [
+          ...(opts.navigateFallbackDenylist || []),
+          /^\/api\//,
+          /^\/socket\.io\//
+        ]
+        opts.runtimeCaching = [
+          ...(opts.runtimeCaching || []),
+          {
+            urlPattern: ({ url }) =>
+              url.pathname.startsWith('/api/') ||
+              url.pathname.startsWith('/socket.io/'),
+            handler: 'NetworkOnly'
+          }
+        ]
+      }
       // swFilename: 'sw.js',
       // manifestFilename: 'manifest.json',
       // extendPWAManifestJson (json) {},

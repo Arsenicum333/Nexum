@@ -14,7 +14,10 @@ Install the frontend and backend dependencies:
 cd frontend
 npm install
 
-cd ../backend
+cd src-pwa
+npm install
+
+cd ../../backend
 npm install
 ```
 
@@ -79,7 +82,8 @@ Run the frontend and backend in separate terminals.
 **Frontend (Quasar):**
 ```bash
 cd frontend
-npm run dev
+npm run dev       # SPA
+npm run dev:pwa   # PWA
 ```
 
 **Backend (AdonisJS):**
@@ -93,7 +97,8 @@ npm run dev
 **Frontend:**
 ```bash
 cd frontend
-npm run build
+npm run build       # SPA
+npm run build:pwa   # PWA
 ```
 
 **Backend:**

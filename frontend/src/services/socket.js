@@ -1,5 +1,6 @@
 import { io } from 'socket.io-client'
 import { API_URL, getToken } from './authApi'
+import { network } from './network'
 
 let socket
 
@@ -21,8 +22,19 @@ export const socketService = {
       socket.on(event, handler)
     })
     if (onReconnect) socket.io.on('reconnect', onReconnect)
+    socket.on('connect', () => {
+      network.serverReachable = true
+    })
+    socket.on('connect_error', () => {
+      network.serverReachable = false
+    })
     socket.on('disconnect', reason => {
-      if (reason === 'io server disconnect') onServerDisconnect?.()
+      if (reason === 'io server disconnect') {
+        onServerDisconnect?.()
+        return
+      }
+      // A disconnect on our side (logout) is not a lost connection
+      if (reason !== 'io client disconnect') network.serverReachable = false
     })
   },
 
@@ -37,5 +49,6 @@ export const socketService = {
   disconnect() {
     socket?.disconnect()
     socket = undefined
+    network.serverReachable = true
   }
 }

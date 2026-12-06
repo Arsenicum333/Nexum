@@ -16,6 +16,14 @@
 
         <q-toolbar-title shrink class="text-weight-bold">Nexum</q-toolbar-title>
       </q-toolbar>
+      <div
+        v-if="connectionMessage"
+        class="bg-negative text-white text-caption text-center q-py-xs q-px-md"
+        role="status"
+      >
+        <q-icon name="cloud_off" size="1rem" class="q-mr-xs" />
+        {{ connectionMessage }}
+      </div>
     </q-header>
 
     <q-drawer
@@ -159,6 +167,7 @@ import { notificationStore } from '@/store/notificationStore'
 import { authApi } from '@/services/authApi'
 import { notifier } from '@/services/notifier'
 import { socketService } from '@/services/socket'
+import { network } from '@/services/network'
 import { resetSession } from '@/services/session'
 
 const router = useRouter()
@@ -167,6 +176,12 @@ const route = useRoute()
 const createWorkspaceDialog = ref(false)
 const newWorkspaceName = ref('')
 const workspaces = computed(() => chatStore.workspaces)
+const connectionMessage = computed(() => {
+  if (!network.online) return 'No internet connection'
+  if (!network.serverReachable)
+    return 'Lost connection to the server. Reconnecting...'
+  return ''
+})
 const workspaceRailWidth = computed(() => ($q.screen.lt.md ? 56 : 80))
 const workspaceRailVisible = computed({
   get() {

@@ -128,6 +128,7 @@ import { useRoute, useRouter } from 'vue-router'
 import UserMenu from '@/components/UserMenu.vue'
 import { chatStore } from '@/store/chatStore'
 import { userStore } from '@/store/userStore'
+import { network } from '@/services/network'
 import { socketService } from '@/services/socket'
 
 const $q = useQuasar()
@@ -397,6 +398,13 @@ async function sendMessage(value) {
     $q.notify({
       type: 'info',
       message: 'You are offline. Switch to online to send messages'
+    })
+    return false
+  }
+  if (!network.online) {
+    $q.notify({
+      type: 'warning',
+      message: 'No internet connection. Try again when you are back online'
     })
     return false
   }

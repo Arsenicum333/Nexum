@@ -2,7 +2,7 @@
   "name": "chatplatform",
   "version": "0.0.1",
   "private": true,
-  "description": "A Quasar Project",
+  "description": "Team chat with channels, mentions and live typing",
   "keywords": [
     "quasar",
     "quasar-app",
@@ -18,7 +18,9 @@
     "lint": "oxfmt && oxlint --fix",
     "lint:check": "oxfmt --check && oxlint",
     "dev": "quasar dev",
+    "dev:pwa": "quasar dev -m pwa",
     "build": "quasar build",
+    "build:pwa": "quasar build -m pwa",
     "postinstall": "quasar prepare --silent"
   },
   "dependencies": {

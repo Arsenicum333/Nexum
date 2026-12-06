@@ -39,7 +39,6 @@ entity Channel {
   id
   name
   channel_type
-  workspace_id
   created_at
   last_activity_at
   deleted_at
