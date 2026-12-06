@@ -268,6 +268,9 @@
             size="1.5rem"
             color="primary"
           />
+          <span v-else-if="!messagesLoaded && userStore.status === 'offline'"
+            >You are offline. Messages will load when you switch to online</span
+          >
           <span v-else-if="messagesLoaded && !hasMore"
             >Beginning of #{{ currentChannelName }}</span
           >

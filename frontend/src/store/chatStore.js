@@ -368,6 +368,7 @@ export const chatStore = reactive({
   },
 
   async loadMessages(channelId) {
+    if (userStore.status === 'offline') return
     const buffer = []
     this.channelLoading[channelId] = buffer
     try {

@@ -83,6 +83,7 @@
           color="primary"
           aria-label="Send command"
           :loading="isSubmitting"
+          :disable="overLimit"
           @click="submitCommand"
         />
       </template>
@@ -396,6 +397,13 @@ async function sendMessage(value) {
     $q.notify({
       type: 'info',
       message: 'You are offline. Switch to online to send messages'
+    })
+    return false
+  }
+  if (value.length > MESSAGE_MAX_LENGTH) {
+    $q.notify({
+      type: 'warning',
+      message: `Message is too long: ${value.length} of ${MESSAGE_MAX_LENGTH} characters`
     })
     return false
   }
